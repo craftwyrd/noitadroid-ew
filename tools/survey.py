@@ -27,6 +27,9 @@ def main():
         try:
             lf = FnLifter(prog, a)
             lf.lift()
+            if lf.unsupported:
+                u = prog.decode(lf.unsupported[0])
+                raise Unsupported(f"{u.address:#x} {u.mnemonic} {u.op_str}")
             ok[a] = dict(callees=lf.callees, n=len(lf.body_set),
                          indirect=any("guest_call" in l for l in lf.lines),
                          imports=bool(lf.import_slots))

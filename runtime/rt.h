@@ -76,6 +76,9 @@ void rt_register_module(const char *dll, uint32_t base);
 
 // Guest base of registered module dll (matched case-insensitively), or 0.
 uint32_t rt_module_base(const char *dll);
+// The registered module whose image contains guest address `a` (its base, or 0), and the name it was registered under.
+uint32_t rt_module_at(uint32_t a);
+const char *rt_module_name(uint32_t base);
 
 // Guest address of export `name` ("#<n>" for an ordinal) of the PE image mapped at `base`, or 0.
 uint32_t rt_export(uint32_t base, const char *name);

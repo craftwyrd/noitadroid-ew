@@ -32,6 +32,7 @@
 #include "heap.h"
 #include "hle.h"
 #include "host.h"
+#include "moddll.h"
 #include "proc.h"
 
 // Host pointer (inside guest memory, or NULL) -> guest address.
@@ -219,7 +220,55 @@ static int open_base(lua_State *L) {
 }
 static int open_io(lua_State *L) { return open_lib(L, SB_IO, luaopen_io); }
 static int open_os(lua_State *L) { return open_lib(L, SB_OS, luaopen_os); }
-static int open_package(lua_State *L) { return open_lib(L, SB_PACKAGE, luaopen_package); }
+// package.loaders' search for a C module, over mods' recompiled DLLs (moddll.h) instead of host libraries: the
+// first file on package.cpath that exists. The package table is the upvalue.
+static int dll_searcher(lua_State *L) {
+    const char *name = luaL_checkstring(L, 1);
+    lua_getfield(L, lua_upvalueindex(1), "cpath");
+    const char *t = lua_tostring(L, -1);
+    if (!t) return luaL_error(L, "'package.cpath' must be a string");
+    const char *file = luaL_gsub(L, name, ".", "/");
+    lua_pushliteral(L, "");  // what was tried
+    while (*t) {
+        size_t n = strcspn(t, ";");
+        lua_pushlstring(L, t, n);
+        t += n + (t[n] == ';');
+        const char *win = luaL_gsub(L, lua_tostring(L, -1), "?", file);
+        char path[4096], err[4400];
+        FILE *f = host_path(win, path, sizeof path) ? fopen(path, "rb") : NULL;
+        if (!f) {
+            lua_pushfstring(L, "%s\n\tno file '%s'", lua_tostring(L, -3), win);
+            lua_replace(L, -4);
+            lua_pop(L, 2);
+            continue;
+        }
+        fclose(f);
+        uint32_t base = moddll_load(rt_thread_cpu, path, err, sizeof err);
+        if (!base) return luaL_error(L, "error loading module '%s': %s", name, err);
+        char sym[256];
+        snprintf(sym, sizeof sym, "luaopen_%s", luaL_gsub(L, name, ".", "_"));
+        uint32_t fn = rt_export(base, sym);
+        if (!fn) return luaL_error(L, "error loading module '%s': %s has no %s", name, path, sym);
+        lua_pushlightuserdata(L, (void *)(uintptr_t)fn);
+        lua_pushcclosure(L, trampoline, 1);
+        return 1;
+    }
+    return 1;
+}
+static void use_dll_searcher(lua_State *L) {  // the package table is on top
+    lua_getfield(L, -1, "loaders");
+    lua_pushvalue(L, -2);
+    lua_pushcclosure(L, dll_searcher, 1);
+    lua_rawseti(L, -2, 3);
+    lua_pushnil(L);  // a.b in a's library: not supported
+    lua_rawseti(L, -2, 4);
+    lua_pop(L, 1);
+}
+static int open_package(lua_State *L) {
+    int n = open_lib(L, SB_PACKAGE, luaopen_package);
+    if (n >= 1) use_dll_searcher(L);
+    return n;
+}
 static int open_debug(lua_State *L) { return open_lib(L, SB_DEBUG, luaopen_debug); }
 static int open_ffi(lua_State *L) { return open_lib(L, SB_FFI, luaopen_ffi); }
 
@@ -263,6 +312,7 @@ HOST_CDECL(lua51, luaL_openlibs) {
         sandbox_wrap_extras(L, i);
     }
     lua_getfield(L, LUA_GLOBALSINDEX, "package");  // the ffi loader, for require("ffi")
+    use_dll_searcher(L);
     lua_getfield(L, -1, "preload");
     if (lua_istable(L, -1)) {
         lua_pushcfunction(L, open_ffi);
@@ -364,11 +414,47 @@ HOST_CDECL(lua51, lua_tonumber) { ret_f64(c, lua_tonumber(LS(0), IX(1))); }
 // 32-bit lua_Integer: LuaJIT 2.0 on x86 converts with a truncating cvttsd2si (0x80000000 if out of range).
 // The game's x86 lua51.dll converts with lj_num2bit: add 2^52+2^51 and keep the low 32 bits, i.e. round to
 // nearest even and wrap modulo 2^32 (spawn-function colors like 0xff6d934c depend on the wrap).
-HOST_CDECL(lua51, lua_tointeger) {
-    double n = lua_tonumber(LS(0), IX(1)) + 6755399441055744.0;
+static uint32_t num2int(double n) {
     uint64_t bits;
+    n += 6755399441055744.0;
     memcpy(&bits, &n, 8);
-    ret_i32(c, (uint32_t)bits);
+    return (uint32_t)bits;
+}
+HOST_CDECL(lua51, lua_tointeger) { ret_i32(c, num2int(lua_tonumber(LS(0), IX(1)))); }
+HOST_CDECL(lua51, luaL_checkinteger) { ret_i32(c, num2int(luaL_checknumber(LS(0), IX(1)))); }
+HOST_CDECL(lua51, luaL_checknumber) { ret_f64(c, luaL_checknumber(LS(0), IX(1))); }
+HOST_CDECL(lua51, luaL_checklstring) {  // (L, arg, size_t *len)
+    size_t len = 0;
+    const char *s = luaL_checklstring(LS(0), IX(1), &len);
+    if (ARG(2)) wr32(ARG(2), (uint32_t)len);
+    ret_i32(c, gp(s));
+}
+// The guest function behind a C function it (or another DLL) pushed; 0 for the host's own.
+HOST_CDECL(lua51, lua_tocfunction) {
+    lua_State *L = LS(0);
+    int i = IX(1);
+    uint32_t f = 0;
+    if (lua_tocfunction(L, i) == trampoline && lua_getupvalue(L, i, 1)) {
+        f = (uint32_t)(uintptr_t)lua_touserdata(L, -1);
+        lua_pop(L, 1);
+    }
+    ret_i32(c, f);
+}
+// luaL_register(L, name or NULL, {const char *name; lua_CFunction f}[] ending with a NULL name)
+static void push_guest_function(lua_State *L, uint32_t fn) {
+    lua_pushlightuserdata(L, (void *)(uintptr_t)fn);
+    lua_pushcclosure(L, trampoline, 1);
+}
+HOST_CDECL(lua51, luaL_register) {
+    lua_State *L = LS(0);
+    if (ARG(1)) {
+        static const luaL_Reg NONE[] = {{NULL, NULL}};
+        luaL_register(L, ARG_STR(1), NONE);
+    }
+    for (uint32_t r = ARG(2); rd32(r); r += 8) {
+        push_guest_function(L, rd32(r + 4));
+        lua_setfield(L, -2, (const char *)P(rd32(r)));
+    }
 }
 HOST_CDECL(lua51, lua_tolstring) {  // (L, idx, size_t *len)
     size_t len = 0;
@@ -403,10 +489,7 @@ HOST_CDECL(lua51, lua_pushlightuserdata) { lua_pushlightuserdata(LS(0), (void *)
 HOST_CDECL(lua51, lua_newuserdata) { ret_i32(c, gp(lua_newuserdata(LS(0), ARG(1)))); }
 
 // lua_pushfstring(L, fmt, ...) over guest varargs. Lua's formats: %% %s %d %c %f (a lua_Number) %p.
-HOST_CDECL(lua51, lua_pushfstring) {
-    lua_State *L = LS(0);
-    const char *f = ARG_STR(1);
-    uint32_t va = ARG_ADDR(2);
+static void push_format(lua_State *L, const char *f, uint32_t va) {
     luaL_Buffer b;
     luaL_buffinit(L, &b);
     for (; *f; f++) {
@@ -424,7 +507,17 @@ HOST_CDECL(lua51, lua_pushfstring) {
         }
     }
     luaL_pushresult(&b);
-    ret_i32(c, gp(lua_tostring(L, -1)));
+}
+HOST_CDECL(lua51, lua_pushfstring) {
+    push_format(LS(0), ARG_STR(1), ARG_ADDR(2));
+    ret_i32(c, gp(lua_tostring(LS(0), -1)));
+}
+HOST_CDECL(lua51, luaL_error) {
+    lua_State *L = LS(0);
+    luaL_where(L, 1);
+    push_format(L, ARG_STR(1), ARG_ADDR(2));
+    lua_concat(L, 2);
+    lua_error(L);
 }
 
 // Tables.

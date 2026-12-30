@@ -31,6 +31,9 @@ enum { PEB_BEING_DEBUGGED = 0x02, PEB_IMAGE_BASE = 0x08, PEB_PROCESS_HEAP = 0x18
 // template (IMAGE_TLS_DIRECTORY), writing TLS index 0 to its AddressOfIndex. TLS callbacks are not run.
 void rt_process_init(uint32_t exe_base);
 
+// Give a module mapped at `base` a TLS index and its threads (running and future) their blocks, if it has static TLS.
+void rt_tls_module(uint32_t base);
+
 // Give the calling host thread a guest thread: a stack slot and a TEB with an empty SEH chain, stack
 // bounds, ids, the PEB and a fresh copy of the static TLS block (from the guest heap) at TLS index 0.
 // Sets c->esp to the stack top and c->fs_base to the TEB, makes c the thread's rt_thread_cpu, and returns

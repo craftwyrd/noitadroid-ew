@@ -35,13 +35,13 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lift import FnLifter, Program, ROOT, Unsupported  # noqa: E402
 import regsum  # noqa: E402
 import slots  # noqa: E402
-from pe import MODULES, build_dir  # noqa: E402
+from pe import MODULES, build_dir, load  # noqa: E402
 import gen_gl  # noqa: E402
 import gen_sdl  # noqa: E402
 import target  # noqa: E402
 
 GEN = ROOT / "build/gen_all"
-LAUNCHER = ("main.c", "heap.c", "proc.c", "msvcr120.c", "msvcr120_stdio.c", "msvcr120_string.c", "kernel32.c", "kernel32_file.c", "undname.c", "msvcr120_concrt.c", "sync.c", "hle.c", "msvcr120_math.c", "shlwapi.c", "shell32.c", "steam_api.c", "wininet.c", "ws2_32.c", "user32.c", "fmod.c", "fmod_stub.c", "opengl32.c", "thread.c", "sdl2_stdlib.c", "joblog.c", "sched.c", "vcrt140.c")  # runtime files only the launcher links
+LAUNCHER = ("main.c", "heap.c", "proc.c", "msvcr120.c", "msvcr120_stdio.c", "msvcr120_string.c", "kernel32.c", "kernel32_file.c", "undname.c", "msvcr120_concrt.c", "sync.c", "hle.c", "msvcr120_math.c", "shlwapi.c", "shell32.c", "steam_api.c", "wininet.c", "ws2_32.c", "user32.c", "fmod.c", "fmod_stub.c", "opengl32.c", "thread.c", "sdl2_stdlib.c", "joblog.c", "sched.c", "vcrt140.c", "moddll.c")  # runtime files only the launcher links
 SDL = ("sdl2.c",)  # runtime files of the SDL2 bridge (launcher only; compiled with the host SDL2's flags)
 LUA = ("lua51.c",)  # the LuaJIT bridge (launcher only; compiled with LUA_CFLAGS, linked with LUAJIT_LIB)
 GLES = () if target.APPLE else ("gles.c",)  # GLES contexts for gl4es (launcher only; SDL's flags, target.gl_wrap_flags)
@@ -124,19 +124,20 @@ def _load_ic(path, starts):
 def _lift_chunk(args):
     k, addrs = args
     out = ['#include "cpu.h"', '#include "decls.h"']
-    failed = 0
+    failed = partial = 0
     stats = [0, 0, 0, 0]
     for a in addrs:
         try:
             lf = FnLifter(_prog, a)
             out.append(lf.lift())
+            partial += bool(lf.unsupported)
             stats = [x + y for x, y in zip(stats, lf.sync_stats)]
         except Unsupported as e:
             failed += 1
             msg = str(e).replace('"', "'")[:80]
             out.append(f'void F_{a:08x}(CPU *restrict c) {{ guest_unimpl(c, {a:#x}u, "{msg}"); }}')
     (build_dir(_prog.module) / "gen" / f"chunk{k:03}.c").write_text("\n".join(out))
-    return failed, stats
+    return failed, partial, stats
 
 
 def build_luajit():
@@ -202,6 +203,9 @@ def main():
                     help="full: store and reload all 8 GPRs at every call; dirty: store only assigned ones; "
                          "live: also skip reloads callee summaries prove unneeded (tools/regsum.py); check: live's code, but "
                          "verify each skipped reload at run time (exit 12 on a wrong summary)")
+    ap.add_argument("--reuse", action="append", default=[], choices=MODULES,
+                    help="keep this module's objects from the last build: for changes to another module or the runtime "
+                         "(changes to tools/lift.py don't reach it)")
     args = ap.parse_args()
     modules = args.modules or ["noita", "msvcp120"]
     pgo = _pgo_flags(args.pgo)
@@ -226,14 +230,22 @@ def main():
     gen_sdl.generate()  # the bridges' HOST declarations give regsum the imports' stack pops
     gen_gl.generate()
     # msvcp120 first: noita's summaries use its exports'
-    sums = {m: regsum_for(m, args.slots != "off") if args.sync in ("live", "check") else ({}, {}) for m in sorted(modules, key=lambda m: m != "msvcp120")}
+    sums = {m: regsum_for(m, args.slots != "off") if args.sync in ("live", "check") else ({}, {}) for m in sorted(modules, key=lambda m: m != "msvcp120") if m not in args.reuse}
     tsum = time.time()
-    failed = 0
+    failed = partial = 0
     sync = [0, 0, 0, 0]
-    chunk_srcs = []
+    chunk_srcs, reused, stamps = [], [], {}
     for m, ms in starts_by_mod.items():
         mgen = build_dir(m) / "gen"
         mgen.mkdir(parents=True, exist_ok=True)
+        stamp = f"{len(ms)} functions from index {hook_index[ms[0]] if hook_index else None}; {sys.argv[1:] and [a for a in sys.argv[1:] if a.startswith('--') and not a.startswith('--reuse')]}"
+        if m in args.reuse:
+            if not (mgen / "stamp").exists() or (mgen / "stamp").read_text() != stamp:
+                sys.exit(f"--reuse {m}: its last build was different ({stamp})")
+            reused += sorted(mgen.glob("chunk*.o"))
+            continue
+        (mgen / "stamp").unlink(missing_ok=True)
+        stamps[mgen / "stamp"] = stamp
         for old in mgen.glob("chunk*"):
             old.unlink()
         if args.chunking == "contiguous":
@@ -241,8 +253,9 @@ def main():
         else:
             chunks = [(k, ms[k::CHUNKS]) for k in range(CHUNKS)]
         with mp.Pool(os.cpu_count(), initializer=_init, initargs=(m, args.icprof, ic, args.sync, *sums[m], args.slots, hook_index)) as pool:
-            for f, st in pool.map(_lift_chunk, chunks):
+            for f, pt, st in pool.map(_lift_chunk, chunks):
                 failed += f
+                partial += pt
                 sync = [x + y for x, y in zip(sync, st)]
         chunk_srcs += sorted(mgen.glob("chunk*.c"))
     t1 = time.time()
@@ -253,12 +266,21 @@ def main():
     ic_fns = sorted({t for ts in ic.values() for t in ts})  # rt_hook warns about these: cached sites bypass hooks
     table += ["const uint32_t IC_TARGETS[] = {" + ",".join([f"{t:#x}u" for t in ic_fns] + ["0"]) + "};",
               f"const int IC_TARGET_COUNT = {len(ic_fns)};"]
+    dlls = []
+    for m in modules:  # runtime/moddll.h
+        if MODULES[m][0].startswith("mods/"):
+            img = load(m)
+            opt = img.pe.OPTIONAL_HEADER
+            dlls.append(f'{{"{Path(MODULES[m][0]).name}", {img.base:#x}u, {img.entry:#x}u, {opt.SizeOfImage:#x}u, {img.pe.FILE_HEADER.TimeDateStamp:#x}u}}')
+    table += ['#include "moddll.h"', "const ModDll MOD_DLLS[] = {" + ",".join(dlls + ["{0}"]) + "};", f"const int MOD_DLL_COUNT = {len(dlls)};"]
     (GEN / "table.c").write_text("\n".join(table))
     build_luajit()
     launcher = [*LAUNCHER, *SDL, *LUA, *GLES, "sdl2_gen.c", "gl_gen.c"]
     srcs = chunk_srcs + [GEN / "table.c", GEN / "sdl2_gen.c", GEN / "gl_gen.c"] + [ROOT / "runtime" / n for n in ("rt.c", "harness.c", "bench.c", *LAUNCHER, *SDL, *LUA, *GLES)]
     with mp.Pool(os.cpu_count()) as pool:
-        objs = pool.map(_cc, [(s, pgo + lto, args.opt) for s in srcs])
+        objs = pool.map(_cc, [(s, pgo + lto, args.opt) for s in srcs]) + reused
+    for p, stamp in stamps.items():
+        p.write_text(stamp)
     t2 = time.time()
     only = {"harness", "bench"} | {Path(n).stem for n in launcher}
     common = [str(o) for o in objs if o.stem not in only]
@@ -282,7 +304,7 @@ def main():
                    check=True)
     t3 = time.time()
     src_mb = sum(s.stat().st_size for s in chunk_srcs) / 1e6
-    print(f"functions {len(starts):,} (stubbed {failed:,}); MINA4MAC_TSO={prog.tso_mode}; pgo {args.pgo or 'off'}{', order file' if args.order else ''}; -{args.opt}{', lto ' + args.lto if lto else ''}; {args.chunking} chunks; "
+    print(f"functions {len(starts):,} (stubbed {failed:,}, {partial:,} with unsupported instructions); MINA4MAC_TSO={prog.tso_mode}; pgo {args.pgo or 'off'}{', order file' if args.order else ''}; -{args.opt}{', lto ' + args.lto if lto else ''}; {args.chunking} chunks; "
           f"{'icprof' if args.icprof else f'inline caches {len(ic)} sites'}; sync {args.sync} (MINA4MAC_VCALL={regsum.VCALL_MODE}): "
           f"{sync[1] / max(sync[0], 1):.2f} stores/call site, {sync[3] / max(sync[2], 1):.2f} reloads/return (of 8); "
           f"slots {args.slots} ({sum(sum(isinstance(k, int) for k in p) for _, plans in sums.values() for p in plans.values()):,} accesses)")

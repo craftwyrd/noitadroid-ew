@@ -92,6 +92,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "%s: entry point %#x, expected %#x (a different noita.exe build?)\n", path, entry, EXE_ENTRY);
         return 2;
     }
+    rt_register_module("noita.exe", EXE_BASE);
     for (int i = 0; i < NDLLS; i++) {
         char dll[4096];
         snprintf(dll, sizeof dll, "%s/%s", dir, DLLS[i].file);

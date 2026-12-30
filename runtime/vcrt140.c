@@ -83,3 +83,46 @@ HOST_STDCALL(kernel32, InitializeSListHead, 4) { wr64(ARG(0), 0); }
 HOST_STDCALL(kernel32, SetUnhandledExceptionFilter, 4) { ret_i32(c, 0); }
 HOST_STDCALL(kernel32, UnhandledExceptionFilter, 4) { fatal("unhandled exception", CALLER); }
 HOST_STDCALL(kernel32, TerminateProcess, 8) { fatal("TerminateProcess", CALLER); }
+HOST_CDECL(vcruntime140, __std_terminate) { fatal("std::terminate", CALLER); }
+HOST_CDECL(vcruntime140, _purecall) { fatal("pure virtual function call", CALLER); }
+HOST_CDECL(vcruntime140, strstr) {
+    const char *h = ARG_STR(0), *r = strstr(h, ARG_STR(1));
+    ret_i32(c, r ? ARG(0) + (uint32_t)(r - h) : 0);
+}
+
+// std::cout and std::cerr: everything goes to stderr, unformatted (no widths, fills or bases). An ostream object is its
+// import's 16 bytes: a pointer to a vbtable that puts the virtual base (basic_ios) at the same address. Inlined
+// operator<< code calls the functions below for the rest. No streambuf (rdbuf() is NULL), so sentries don't lock one.
+void vcrt140_init(void) {
+    uint32_t vbtable = heap_calloc(1, 8);  // {offset of this, offset of basic_ios}
+    wr32(rt_thunk("msvcp140.dll", "?cout@std@@3V?$basic_ostream@DU?$char_traits@D@std@@@1@A"), vbtable);
+    wr32(rt_thunk("msvcp140.dll", "?cerr@std@@3V?$basic_ostream@DU?$char_traits@D@std@@@1@A"), vbtable);
+}
+HOST(msvcp140, os_int, "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@I@Z", 4) { fprintf(stderr, "%u", ARG(0)); ret_i32(c, c->ecx); }
+HOST(msvcp140, os_ptr, "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@PBX@Z", 4) { fprintf(stderr, "%08X", ARG(0)); ret_i32(c, c->ecx); }
+HOST(msvcp140, os_manip, "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@P6AAAVios_base@1@AAV21@@Z@Z", 4) { ret_i32(c, c->ecx); }
+HOST(msvcp140, os_osfx, "?_Osfx@?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEXXZ", 0) {}
+HOST(msvcp140, os_flush, "?flush@?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV12@XZ", 0) { fflush(stderr); ret_i32(c, c->ecx); }
+HOST(msvcp140, ios_fill_set, "?fill@?$basic_ios@DU?$char_traits@D@std@@@std@@QAEDD@Z", 4) { ret_i32(c, ' '); }
+HOST(msvcp140, ios_fill, "?fill@?$basic_ios@DU?$char_traits@D@std@@@std@@QBEDXZ", 0) { ret_i32(c, ' '); }
+HOST(msvcp140, ios_flags_set, "?flags@ios_base@std@@QAEHH@Z", 4) { ret_i32(c, 0x201); }  // skipws | dec
+HOST(msvcp140, ios_flags, "?flags@ios_base@std@@QBEHXZ", 0) { ret_i32(c, 0x201); }
+HOST(msvcp140, ios_setf, "?setf@ios_base@std@@QAEHHH@Z", 8) { ret_i32(c, 0x201); }
+HOST(msvcp140, ios_good, "?good@ios_base@std@@QBE_NXZ", 0) { ret_i32(c, 1); }
+HOST(msvcp140, ios_rdbuf, "?rdbuf@?$basic_ios@DU?$char_traits@D@std@@@std@@QBEPAV?$basic_streambuf@DU?$char_traits@D@std@@@2@XZ", 0) { ret_i32(c, 0); }
+HOST(msvcp140, ios_setstate, "?setstate@?$basic_ios@DU?$char_traits@D@std@@@std@@QAEXH_N@Z", 8) {}
+HOST(msvcp140, ios_tie, "?tie@?$basic_ios@DU?$char_traits@D@std@@@std@@QBEPAV?$basic_ostream@DU?$char_traits@D@std@@@2@XZ", 0) { ret_i32(c, 0); }
+HOST(msvcp140, ios_width_set, "?width@ios_base@std@@QAE_J_J@Z", 8) { ret_i64(c, 0); }
+HOST(msvcp140, ios_width, "?width@ios_base@std@@QBE_JXZ", 0) { ret_i64(c, 0); }
+HOST(msvcp140, sb_sputc, "?sputc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAEHD@Z", 4) { fputc(ARG(0) & 0xff, stderr); ret_i32(c, ARG(0) & 0xff); }
+HOST(msvcp140, sb_sputn, "?sputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAE_JPBD_J@Z", 12) {
+    fwrite(P(ARG(0)), 1, ARG(1), stderr);
+    ret_i64(c, ARG_I64(1));
+}
+HOST(msvcp140, uncaught, "?uncaught_exceptions@std@@YAHXZ", 0) { ret_i32(c, 0); }
+HOST(vcrt_local, manip_none, "manip_none", 0) { ret_i32(c, ARG(0)); }  // void (__cdecl *)(ios_base &, streamsize)
+HOST(msvcp140, setw, "?setw@std@@YA?AU?$_Smanip@_J@1@_J@Z", 0) {  // _Smanip<streamsize> {function; streamsize arg}, by hidden pointer
+    wr32(ARG(0), rt_thunk("vcrt_local.dll", "manip_none"));
+    wr64(ARG(0) + 8, ARG_I64(1));
+    ret_i32(c, ARG(0));
+}

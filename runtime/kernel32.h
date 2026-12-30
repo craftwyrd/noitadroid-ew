@@ -12,3 +12,7 @@ enum HandleKind { HK_FREE, HK_THREAD, HK_PROCESS, HK_FIND };
 uint32_t handle_new(enum HandleKind kind, uint64_t data);  // 0 if the table is full
 int handle_get(uint32_t h, enum HandleKind kind, uint64_t *data);  // 0 if h isn't a live `kind` handle
 int handle_close(uint32_t h);  // free h's table entry (not its host object); 0 if h isn't live
+
+// The handle of a DLL the runtime stands in for (0 if it isn't one), and whether VirtualAlloc gave out address `a`.
+uint32_t hle_module(const char *dll);
+int virtual_region(uint32_t a);

@@ -161,6 +161,8 @@ def insn_ops(lifter, i, lines, ends_with_tail=None):
         return None
 
     out = []
+    if i.address in lifter.unsupported:
+        return [("stop",)]
     if m in ("ret", "retn") or m.startswith("ret"):
         out.append(("ret", ops[0].imm if ops else 0))
     elif m == "call":

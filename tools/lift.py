@@ -144,6 +144,9 @@ class Program:
 
     def is_noreturn_call(self, a):
         _, m, o = self.insns[a]
+        if m == "call" and o.startswith("0x"):  # through an import thunk (jmp dword ptr [slot])
+            _, m2, o = self.insns.get(int(o, 16), (0, "", ""))
+            return m2 == "jmp" and o in self.noreturn_ops
         return m == "call" and o in self.noreturn_ops
 
     def decode(self, addr):
@@ -194,6 +197,7 @@ class FnLifter:
         self.slot_plan = {}
         self.rw_insns, self.x_insns = set(), set()
         self._in_rw = False
+        self.unsupported = []  # instructions that exit instead (guest_unimpl)
 
     # ---- operands -------------------------------------------------------------------------
     def reg_name(self, r):
@@ -1008,7 +1012,13 @@ class FnLifter:
                 if self.p.slot_mode == "check" and a == self.slot_plan.get("align", (None,))[0]:
                     self.emit("a0_ = esp;")  # the aligned frame's base, for slot_at
             except Unsupported as e:
-                raise Unsupported(f"{a:#x} {i.mnemonic} {i.op_str}: {e}")
+                # Only this instruction exits: it may well be in a branch for CPU features cpuid_fixed doesn't report.
+                del self.lines[first[a] + 1:]
+                what = f"{i.mnemonic} {i.op_str}: {e}".replace('"', "'")[:80]
+                self.emit(f"guest_unimpl(c, {a:#x}u, \"{what}\"); return;")
+                self.unsupported.append(a)
+                prev_falls_to = falls[a] = None
+                continue
             m = i.mnemonic
             ends = m in ("jmp", "ret", "int3", "ud2", "hlt") or m.startswith("ret")
             if self.p.is_noreturn_call(a):

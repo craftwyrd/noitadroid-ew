@@ -278,6 +278,20 @@ uint32_t rt_module_base(const char *dll) {
     return 0;
 }
 
+uint32_t rt_module_at(uint32_t a) {
+    for (int m = 0; m < NMODULES; m++) {
+        uint32_t b = MODULES[m].base;
+        if (a >= b && a - b < rd32(b + rd32(b + 0x3c) + 24 + 56)) return b;
+    }
+    return 0;
+}
+
+const char *rt_module_name(uint32_t base) {
+    for (int m = 0; m < NMODULES; m++)
+        if (MODULES[m].base == base) return MODULES[m].dll;
+    return NULL;
+}
+
 uint32_t rt_export(uint32_t base, const char *name) {
     uint32_t nt = base + rd32(base + 0x3c), rva = rd32(nt + 24 + 96), size = rd32(nt + 24 + 96 + 4);
     if (!rva) return 0;

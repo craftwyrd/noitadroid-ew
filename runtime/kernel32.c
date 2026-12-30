@@ -18,6 +18,7 @@
 
 enum { HEAP_ZERO_MEMORY = 0x8, HEAP_REALLOC_IN_PLACE_ONLY = 0x10 };
 
+HOST_STDCALL(kernel32, Sleep, 4) { usleep(ARG(0) * 1000); }
 HOST_STDCALL(kernel32, GetProcessHeap, 0) { ret_i32(c, PROCESS_HEAP); }
 
 HOST_STDCALL(kernel32, HeapAlloc, 12) {  // (heap, flags, bytes)
@@ -280,13 +281,18 @@ static const char *const HLE_DLLS[] = {
 };
 enum { NHLE_DLLS = sizeof HLE_DLLS / sizeof *HLE_DLLS };
 
+uint32_t hle_module(const char *dll) {
+    for (uint32_t i = 0; i < NHLE_DLLS; i++)
+        if (!strcasecmp(HLE_DLLS[i], dll)) return HLE_MODULES_LO + 0x10000 * i;
+    return 0;
+}
+
 HOST_STDCALL(kernel32, LoadLibraryA, 4) {
     const char *name = ARG_STR(0), *slash = strrchr(name, '\\');
     char dll[256];
     snprintf(dll, sizeof dll, "%s%s", slash ? slash + 1 : name, strchr(slash ? slash : name, '.') ? "" : ".dll");
     uint32_t base = rt_module_base(dll);
-    for (uint32_t i = 0; i < NHLE_DLLS && !base; i++)
-        if (!strcasecmp(HLE_DLLS[i], dll)) base = HLE_MODULES_LO + 0x10000 * i;
+    if (!base) base = hle_module(dll);
     if (!base) wr32(c->fs_base + TEB_LAST_ERROR, ERROR_MOD_NOT_FOUND);
     ret_i32(c, base);
 }
@@ -324,6 +330,13 @@ static int region_of(uint32_t a) {  // lock held; -1 if none
     return -1;
 }
 
+int virtual_region(uint32_t a) {
+    pthread_mutex_lock(&REGIONS_LOCK);
+    int i = region_of(a);
+    pthread_mutex_unlock(&REGIONS_LOCK);
+    return i >= 0;
+}
+
 HOST_STDCALL(kernel32, VirtualAlloc, 16) {  // (address, size, allocation type, protection)
     uint32_t addr = ARG(0), size = (ARG(1) + 0xfff) & ~0xfffu, r = 0;
     pthread_mutex_lock(&REGIONS_LOCK);
@@ -358,7 +371,7 @@ HOST_STDCALL(kernel32, VirtualProtect, 16) {
     uint32_t addr = ARG(0), old = ARG(3);
     int code = in_image_code(addr) || (addr >= THUNK_BASE);
     if (old) wr32(old, code ? PAGE_EXECUTE_READ : PAGE_READWRITE);
-    if (rt_trace && code) fprintf(stderr, "[mina4mac] VirtualProtect(%#x, %#x) on code: patches won't take effect\n", addr, ARG(1));
+    rt_code_written(addr, ARG(1));  // the call that restores the protection comes after the write
     ret_i32(c, 1);
 }
 
