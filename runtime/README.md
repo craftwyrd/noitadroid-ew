@@ -38,6 +38,7 @@ for; `GetProcAddress` on the latter returns the `dll!name` thunk for any name, w
 function if it's called without a host implementation. Guest threads (`_beginthreadex`) are host pthreads,
 each with its own guest stack, TEB and TLS block; thread slots are not reused (at most 64 threads per run).
 Code patching has no effect: the code is recompiled, so `VirtualProtect` + writes to code only change memory.
+The exception is a jump written over a function's entry, as MinHook does: the recompiled function follows it.
 The game's mod sandbox patches LuaJIT functions that way; those writes land on thunks, and `lua51.c` checks
 them. Every LuaJIT object lives in the guest heap, so the pointers the guest sees are 32-bit guest addresses.
 
