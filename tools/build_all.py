@@ -41,13 +41,14 @@ import gen_sdl  # noqa: E402
 import target  # noqa: E402
 
 GEN = ROOT / "build/gen_all"
-LAUNCHER = ("main.c", "heap.c", "proc.c", "msvcr120.c", "msvcr120_stdio.c", "msvcr120_string.c", "kernel32.c", "kernel32_file.c", "undname.c", "msvcr120_concrt.c", "sync.c", "hle.c", "msvcr120_math.c", "shlwapi.c", "shell32.c", "steam_api.c", "wininet.c", "ws2_32.c", "user32.c", "fmod.c", "fmod_stub.c", "opengl32.c", "thread.c", "sdl2_stdlib.c", "joblog.c", "sched.c", "vcrt140.c", "moddll.c")  # runtime files only the launcher links
+LAUNCHER = ("main.c", "heap.c", "proc.c", "msvcr120.c", "msvcr120_stdio.c", "msvcr120_string.c", "kernel32.c", "kernel32_file.c", "undname.c", "msvcr120_concrt.c", "sync.c", "hle.c", "msvcr120_math.c", "shlwapi.c", "shell32.c", "steam_api.c", "wininet.c", "ws2_32.c", "user32.c", "fmod.c", "fmod_stub.c", "opengl32.c", "thread.c", "sdl2_stdlib.c", "joblog.c", "sched.c", "vcrt140.c", "moddll.c", "win32_rust.c")  # runtime files only the launcher links
 SDL = ("sdl2.c",)  # runtime files of the SDL2 bridge (launcher only; compiled with the host SDL2's flags)
 LUA = ("lua51.c",)  # the LuaJIT bridge (launcher only; compiled with LUA_CFLAGS, linked with LUAJIT_LIB)
 GLES = () if target.APPLE else ("gles.c",)  # GLES contexts for gl4es (launcher only; SDL's flags, target.gl_wrap_flags)
 LUAJIT_SRC = ROOT / "third_party/luajit"
 # A copy of the submodule, built in place, so the submodule stays clean. Android's sits apart from the host's.
 LUAJIT_BUILD = ROOT / ("build/android/luajit" if target.NAME == "android" else "build/luajit")
+LUAJIT_PATCH = ROOT / "third_party/luajit.patch"
 LUAJIT_LIB = LUAJIT_BUILD / "src/libluajit.a"
 # Lua errors unwind through the bridge (external unwinding), which restores guest state in cleanups.
 LUA_CFLAGS = ["-I", str(LUAJIT_SRC / "src"), "-fexceptions"]
@@ -146,8 +147,14 @@ def build_luajit():
         sys.exit("third_party/luajit is missing: git submodule update --init")
     LUAJIT_BUILD.mkdir(parents=True, exist_ok=True)
     subprocess.run(["rsync", "-a", "--exclude", ".git", f"{LUAJIT_SRC}/", f"{LUAJIT_BUILD}/"], check=True)
+    # The FFI works on the 32-bit guest (runtime/lua51.c lj_guest_*)
+    for line in LUAJIT_PATCH.read_text().splitlines():
+        if line.startswith("+++ b/"):  # a checkout made by Git for Windows has CRLF line ends
+            f = LUAJIT_BUILD / line[6:]
+            f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n"))
+    subprocess.run(["patch", "-p1", "-s", "-d", str(LUAJIT_BUILD), "-i", str(LUAJIT_PATCH)], check=True)
     subprocess.run(["make", "-C", str(LUAJIT_BUILD), f"-j{os.cpu_count()}", "BUILDMODE=static", "amalg",
-                    *target.luajit_make()], check=True, capture_output=True)
+                    f"XCFLAGS=-DLJ_GUEST_BASE={target.MEM_HOST_BASE}", *target.luajit_make()], check=True, capture_output=True)
     return LUAJIT_LIB
 
 
@@ -274,6 +281,7 @@ def main():
             dlls.append(f'{{"{Path(MODULES[m][0]).name}", {img.base:#x}u, {img.entry:#x}u, {opt.SizeOfImage:#x}u, {img.pe.FILE_HEADER.TimeDateStamp:#x}u}}')
     table += ['#include "moddll.h"', "const ModDll MOD_DLLS[] = {" + ",".join(dlls + ["{0}"]) + "};", f"const int MOD_DLL_COUNT = {len(dlls)};"]
     (GEN / "table.c").write_text("\n".join(table))
+    (GEN / "modules.txt").write_text("\n".join(modules))  # for tools/android/build_game.py
     build_luajit()
     launcher = [*LAUNCHER, *SDL, *LUA, *GLES, "sdl2_gen.c", "gl_gen.c"]
     srcs = chunk_srcs + [GEN / "table.c", GEN / "sdl2_gen.c", GEN / "gl_gen.c"] + [ROOT / "runtime" / n for n in ("rt.c", "harness.c", "bench.c", *LAUNCHER, *SDL, *LUA, *GLES)]

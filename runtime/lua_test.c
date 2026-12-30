@@ -198,9 +198,9 @@ int main(void) {
               "functionfunctionfunctionfunctionfunctionfunctionfunctionfunctionfunctionfunctionfunctiontable");
     CHECK_STR("openlibs: io and os work", run(&c, L, "io.write('') return type(os.time())"), "number");
 #if defined(__x86_64__)
-    const char *jit_on = "true x64";  // a Linux development host
+    const char *jit_on = "true x86";  // a Linux development host
 #else
-    const char *jit_on = "true arm64";
+    const char *jit_on = "true x86";
 #endif
     CHECK_STR("openlibs: jit on", run(&c, L, "return tostring(jit.status()) .. ' ' .. jit.arch"), jit_on);
 

@@ -12,6 +12,7 @@
 #include "kernel32.h"
 #include "proc.h"
 #include "sched.h"
+#include "win32_rust.h"
 
 enum { CREATE_SUSPENDED = 0x4, STILL_ACTIVE = 259, WAIT_OBJECT_0 = 0, WAIT_TIMEOUT = 0x102, WAIT_FAILED = 0xffffffffu };
 enum { HOST_STACK = 64 << 20 };  // recompiled code keeps its C frames on the host stack
@@ -61,6 +62,7 @@ static void *thread_main(void *p) {
     uint32_t code;
     if (!setjmp(jb)) code = call_guest(&c, t->start, 1, &t->arg);  // unsigned __stdcall start(void *)
     else code = t->exit_code;
+    tls_thread_exit(&c);
     pthread_mutex_lock(&t->m);
     t->exit_code = code;
     t->done = 1;
@@ -71,10 +73,10 @@ static void *thread_main(void *p) {
 
 // _beginthreadex(security, stack size, start, arg, flags, &thread id): returns a thread handle. The guest
 // stack is always STACK_SIZE (proc.h), whatever size is asked for.
-HOST_CDECL(msvcr120, _beginthreadex) {
+static void create_thread(CPU *c, uint32_t start, uint32_t arg, uint32_t flags, uint32_t id) {
     int n = rt_thread_reserve();
     Thread *t = &THREADS[n];
-    t->start = ARG(2), t->arg = ARG(3), t->suspend = ARG(4) & CREATE_SUSPENDED ? 1 : 0;
+    t->start = start, t->arg = arg, t->suspend = flags & CREATE_SUSPENDED ? 1 : 0;
     __atomic_store_n(&t->started, 1, __ATOMIC_RELEASE);
     uint32_t h = handle_new(HK_THREAD, THREAD_TID(n));
     pthread_attr_t a;
@@ -83,14 +85,16 @@ HOST_CDECL(msvcr120, _beginthreadex) {
     pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
     pthread_t pt;
     if (!h || pthread_create(&pt, &a, thread_main, (void *)(intptr_t)n)) {
-        fprintf(stderr, "_beginthreadex: can't create a host thread\n");
+        fprintf(stderr, "can't create a host thread\n");
         exit(6);
     }
     pthread_attr_destroy(&a);
-    if (joblog_on) joblog_thread(n, t->start);
-    if (ARG(5)) wr32(ARG(5), THREAD_TID(n));
+    if (joblog_on) joblog_thread(n, start);
+    if (id) wr32(id, THREAD_TID(n));
     ret_i32(c, h);
 }
+HOST_CDECL(msvcr120, _beginthreadex) { create_thread(c, ARG(2), ARG(3), ARG(4), ARG(5)); }
+HOST_STDCALL(kernel32, CreateThread, 24) { create_thread(c, ARG(2), ARG(3), ARG(4), ARG(5)); }  // the same arguments
 
 HOST_CDECL(msvcr120, _endthreadex) {
     Thread *t = thread_of(rd32(c->fs_base + TEB_TID));
@@ -119,10 +123,10 @@ HOST_STDCALL(kernel32, GetExitCodeThread, 8) {  // (handle, &code)
 }
 
 // WaitForSingleObject(handle, ms). Only thread handles so far (signaled once the thread has exited).
-HOST_STDCALL(kernel32, WaitForSingleObject, 8) {
-    Thread *t = thread_handle(c, ARG(0));
-    if (!t) { fprintf(stderr, "WaitForSingleObject: unsupported handle %#x\n", ARG(0)); exit(4); }
-    uint32_t ms = ARG(1);
+static void wait_one(CPU *c, uint32_t h, uint32_t ms) {
+    if (h == H_UNSHARED) return ret_i32(c, WAIT_OBJECT_0);
+    Thread *t = thread_handle(c, h);
+    if (!t) { fprintf(stderr, "WaitForSingleObject: unsupported handle %#x\n", h); exit(4); }
     pthread_mutex_lock(&t->m);
     if (ms == 0xffffffffu)
         while (!t->done) pthread_cond_wait(&t->cv, &t->m);
@@ -137,3 +141,5 @@ HOST_STDCALL(kernel32, WaitForSingleObject, 8) {
     pthread_mutex_unlock(&t->m);
     ret_i32(c, done ? WAIT_OBJECT_0 : WAIT_TIMEOUT);
 }
+HOST_STDCALL(kernel32, WaitForSingleObject, 8) { wait_one(c, ARG(0), ARG(1)); }
+HOST_STDCALL(kernel32, WaitForSingleObjectEx, 12) { wait_one(c, ARG(0), ARG(1)); }

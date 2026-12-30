@@ -9,17 +9,22 @@ registers, xmm, flags and memory. Covers instructions that whole-function diffte
   uv run tools/insntest.py --x87reg   (synthetic x87 register forms: fld x3; op; fstp to memory)
 """
 import argparse
+import os
 import random
+import re
 import struct
 import subprocess
 import sys
 from pathlib import Path
 
+if "--module" in sys.argv:  # before difftest reads it
+    os.environ["DIFFTEST_MODULE"] = sys.argv[sys.argv.index("--module") + 1]
+
 import unicorn as uc
 from unicorn import x86_const as X
 
 sys.path.insert(0, str(Path(__file__).parent))
-from difftest import (BUILD, GEN, MOD, NAMES, SCRATCH_LO, SCRATCH_SZ, SENTINEL, STACK_LO, STACK_SZ, TEB,  # noqa: E402
+from difftest import (BUILD, GEN, MOD, MODULE, NAMES, SCRATCH_LO, SCRATCH_SZ, SENTINEL, STACK_LO, STACK_SZ, TEB,  # noqa: E402
                       Ref, rand_block, rand_value, run_native)
 from lift import FnLifter, Program, ROOT, Unsupported  # noqa: E402
 
@@ -30,6 +35,7 @@ CF, PF, ZF, SF, OF = 0x1, 0x4, 0x40, 0x80, 0x800
 # so the whole word is compared, which also checks the lifted pushfd's encoding.
 ARITH = CF | PF | ZF | SF | OF  # AF isn't modelled
 FLAG_MASK = {"imul": CF | OF, "rcr": CF | OF, "rcl": CF | OF, "cmpxchg8b": ZF,
+             "tzcnt": CF | ZF, "bt": CF, "bts": CF, "btr": CF, "btc": CF, "mul": CF | OF, "div": 0,
              "xadd": ARITH, "cmpxchg": ARITH, "add": ARITH, "sub": ARITH, "inc": ARITH, "dec": ARITH}
 DEFAULT = ["imul", "xadd", "xchg", "cmpxchg", "cmpxchg8b", "rcr", "cpuid", "punpcklbw", "punpcklwd", "punpckldq", "punpckhbw",
            "punpckhwd", "psllq", "psrlq", "psllw", "psrlw", "psraw", "psrad", "pslldq", "paddb", "paddw",
@@ -63,14 +69,15 @@ def main():
     ap.add_argument("--at", type=lambda v: [int(x, 16) for x in v.split(",")], default=[],
                     help="comma-separated hex addresses of specific instructions to test instead")
     ap.add_argument("--x87reg", action="store_true", help="test the synthetic x87 register forms (X87_REG) instead")
+    ap.add_argument("--module", default="noita", help="take the instructions from this module instead of noita.exe")
     ap.add_argument("mnemonics", nargs="*", default=DEFAULT)
     args = ap.parse_args()
     rng = random.Random(args.seed)
-    prog = Program()
+    prog = Program(MODULE)
 
     by_m = {}
-    for a, (_, m, _) in sorted(prog.insns.items()):
-        if base_mnemonic(m) in args.mnemonics:
+    for a, (_, m, o) in sorted(prog.insns.items()):
+        if base_mnemonic(m) in args.mnemonics and not re.search(r"\bmm\d", o):  # MMX: data decoded as code
             by_m.setdefault(base_mnemonic(m), []).append(a)
     tests = []  # (test addr, original insn addr, mnemonic, code bytes without TAIL)
     for a in args.at:

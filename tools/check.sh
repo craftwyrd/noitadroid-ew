@@ -113,9 +113,9 @@ else
 fi
 
 # luatest needs build/luajit/src/libluajit.a, which build_all builds from third_party/luajit.
-if $CC $PLATFORM_CFLAGS $LINKER -O2 -ffp-contract=off -fno-strict-aliasing -Wall -Wextra -Werror $TEST_CFLAGS -fexceptions $RT_INC -I third_party/luajit/src \
-        runtime/lua_test.c runtime/lua51.c runtime/rt.c runtime/proc.c runtime/heap.c runtime/hle.c build/luajit/src/libluajit.a \
-        $SYS_LIBS -o build/luatest >"$LOG/luatest.log" 2>&1 && build/luatest >>"$LOG/luatest.log" 2>&1; then
+if $CC $PLATFORM_CFLAGS $LINKER -O2 -ffp-contract=off -fno-strict-aliasing -Wall -Wextra -Werror $TEST_CFLAGS -fexceptions $RT_INC $GL_CFLAGS -I third_party/luajit/src \
+        runtime/lua_test.c runtime/lua51.c runtime/rt.c $HLE build/gen_all/gl_gen.c $GL_GLUE build/luajit/src/libluajit.a \
+        $SDL_CFLAGS $SDL_LIBS $GL_LIBS $SYS_LIBS -o build/luatest >"$LOG/luatest.log" 2>&1 && build/luatest >>"$LOG/luatest.log" 2>&1; then
     echo "luatest: ok $(grep -c ' ok ' "$LOG/luatest.log") checks; $(grep '^jit: [0-9]' "$LOG/luatest.log")"
 else
     echo "luatest: FAIL, see $LOG/luatest.log"; status=1

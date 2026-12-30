@@ -1,0 +1,819 @@
+diff --git a/src/lib_buffer.c b/src/lib_buffer.c
+index 67cb6a69..d7078498 100644
+--- a/src/lib_buffer.c
++++ b/src/lib_buffer.c
+@@ -96,6 +96,7 @@ LJLIB_CF(buffer_method_set)		LJLIB_REC(.)
+     CTState *cts = ctype_cts(L);
+     lj_cconv_ct_tv(cts, ctype_get(cts, CTID_P_CVOID), (uint8_t *)&p,
+ 		   L->base+1, CCF_ARG(2));
++    p = (const char *)cdata_getptr(&p, CTSIZE_PTR);
+     len = (MSize)lj_lib_checkintrange(L, 3, 0, LJ_MAX_BUF);
+   } else
+ #endif
+@@ -190,6 +191,7 @@ LJLIB_CF(buffer_method_putcdata)	LJLIB_REC(.)
+     CTState *cts = ctype_cts(L);
+     lj_cconv_ct_tv(cts, ctype_get(cts, CTID_P_CVOID), (uint8_t *)&p,
+ 		   L->base+1, CCF_ARG(2));
++    p = (const char *)cdata_getptr(&p, CTSIZE_PTR);
+   } else {
+     lj_err_argtype(L, 2, "cdata");
+   }
+@@ -207,7 +209,7 @@ LJLIB_CF(buffer_method_reserve)		LJLIB_REC(.)
+   lj_buf_more((SBuf *)sbx, sz);
+   ctype_loadffi(L);
+   cd = lj_cdata_new_(L, CTID_P_UINT8, CTSIZE_PTR);
+-  *(void **)cdataptr(cd) = sbx->w;
++  cdata_setptr(cdataptr(cd), CTSIZE_PTR, sbx->w);
+   setcdataV(L, L->top++, cd);
+   setintV(L->top++, sbufleft(sbx));
+   return 2;
+@@ -229,7 +231,7 @@ LJLIB_CF(buffer_method_ref)		LJLIB_REC(.)
+   GCcdata *cd;
+   ctype_loadffi(L);
+   cd = lj_cdata_new_(L, CTID_P_UINT8, CTSIZE_PTR);
+-  *(void **)cdataptr(cd) = sbx->r;
++  cdata_setptr(cdataptr(cd), CTSIZE_PTR, sbx->r);
+   setcdataV(L, L->top++, cd);
+   setintV(L->top++, sbufxlen(sbx));
+   return 2;
+diff --git a/src/lib_ffi.c b/src/lib_ffi.c
+index 7b83ef25..5ee26265 100644
+--- a/src/lib_ffi.c
++++ b/src/lib_ffi.c
+@@ -83,7 +83,7 @@ static void *ffi_checkptr(lua_State *L, int narg, CTypeID id)
+   if (o >= L->top)
+     lj_err_arg(L, narg, LJ_ERR_NOVAL);
+   lj_cconv_ct_tv(cts, ctype_get(cts, id), (uint8_t *)&p, o, CCF_ARG(narg));
+-  return p;
++  return cdata_getptr(&p, CTSIZE_PTR);
+ }
+ 
+ /* Convert argument to int32_t. */
+@@ -291,7 +291,7 @@ LJLIB_CF(ffi_meta___tostring)
+     CTState *cts = ctype_cts(L);
+     CType *ct = ctype_raw(cts, id);
+     if (ctype_isref(ct->info)) {
+-      p = *(void **)p;
++      p = cdata_getptr(p, CTSIZE_PTR);
+       ct = ctype_rawchild(cts, ct);
+     }
+     if (ctype_iscomplex(ct->info)) {
+@@ -302,7 +302,7 @@ LJLIB_CF(ffi_meta___tostring)
+ 					       (ct->info & CTF_UNSIGNED)));
+       goto checkgc;
+     } else if (ctype_isfunc(ct->info)) {
+-      p = *(void **)p;
++      p = cdata_getptr(p, CTSIZE_PTR);
+     } else if (ctype_isenum(ct->info)) {
+       msg = "cdata<%s>: %d";
+       p = (void *)(uintptr_t)*(uint32_t *)p;
+@@ -319,6 +319,11 @@ LJLIB_CF(ffi_meta___tostring)
+       }
+     }
+   }
++#if LJ_GUEST32
++  /* Print guest addresses. */
++  if (!(((uintptr_t)p - (uintptr_t)LJ_GUEST_BASE) >> 32))
++    p = (void *)((uintptr_t)p - (uintptr_t)LJ_GUEST_BASE);
++#endif
+   lj_strfmt_pushf(L, msg, strdata(lj_ctype_repr(L, id, NULL)), p);
+ checkgc:
+   lj_gc_check(L);
+@@ -379,7 +384,7 @@ LJLIB_CF(ffi_clib___index)	LJLIB_REC(clib_index 1)
+     CType *s = ctype_get(cts, cd->ctypeid);
+     if (ctype_isextern(s->info)) {
+       CTypeID sid = ctype_cid(s->info);
+-      void *sp = *(void **)cdataptr(cd);
++      void *sp = cdata_getptr(cdataptr(cd), CTSIZE_PTR);
+       CType *ct = ctype_raw(cts, sid);
+       if (lj_cconv_tv_ct(cts, ct, sid, L->top-1, sp))
+ 	lj_gc_check(L);
+@@ -406,7 +411,7 @@ LJLIB_CF(ffi_clib___newindex)	LJLIB_REC(clib_index 0)
+ 	if (ctype_attrib(d->info) == CTA_QUAL) qual |= d->size;
+       }
+       if (!((d->info|qual) & CTF_CONST)) {
+-	lj_cconv_ct_tv(cts, d, *(void **)cdataptr(cd), o, 0);
++	lj_cconv_ct_tv(cts, d, cdata_getptr(cdataptr(cd), CTSIZE_PTR), o, 0);
+ 	return 0;
+       }
+     }
+@@ -686,9 +691,11 @@ LJLIB_CF(ffi_string)	LJLIB_REC(.)
+     len = (size_t)ffi_checkint(L, 2);
+     lj_cconv_ct_tv(cts, ctype_get(cts, CTID_P_CVOID), (uint8_t *)&p, o,
+ 		   CCF_ARG(1));
++    p = (const char *)cdata_getptr(&p, CTSIZE_PTR);
+   } else {
+     lj_cconv_ct_tv(cts, ctype_get(cts, CTID_P_CCHAR), (uint8_t *)&p, o,
+ 		   CCF_ARG(1));
++    p = (const char *)cdata_getptr(&p, CTSIZE_PTR);
+     len = strlen(p);
+   }
+   L->top = o+1;  /* Make sure this is the last item on the stack. */
+@@ -726,7 +733,7 @@ LJLIB_CF(ffi_abi)	LJLIB_REC(.)
+ {
+   GCstr *s = lj_lib_checkstr(L, 1);
+   int b = lj_cparse_case(s,
+-#if LJ_64
++#if LJ_64 && !LJ_GUEST32
+     "\00564bit"
+ #else
+     "\00532bit"
+@@ -850,8 +857,13 @@ LUALIB_API int luaopen_ffi(lua_State *L)
+   settabV(L, lj_tab_setstr(L, cts->miscmap, &cts->g->strempty), tabV(L->top-1));
+   L->top--;
+   lj_clib_default(L, tabV(L->top-1));  /* Create ffi.C default namespace. */
++#ifdef LJ_GUEST_BASE
++  lua_pushliteral(L, "Windows");
++  lua_pushliteral(L, "x86");
++#else
+   lua_pushliteral(L, LJ_OS_NAME);
+   lua_pushliteral(L, LJ_ARCH_NAME);
++#endif
+   LJ_LIB_REG(L, NULL, ffi);  /* Note: no global "ffi" created! */
+   ffi_register_module(L);
+   return 1;
+diff --git a/src/lib_jit.c b/src/lib_jit.c
+index 6e01e374..f305a309 100644
+--- a/src/lib_jit.c
++++ b/src/lib_jit.c
+@@ -754,8 +754,13 @@ LUALIB_API int luaopen_jit(lua_State *L)
+ #if LJ_HASJIT
+   jit_init(L);
+ #endif
++#ifdef LJ_GUEST_BASE
++  lua_pushliteral(L, "Windows");
++  lua_pushliteral(L, "x86");
++#else
+   lua_pushliteral(L, LJ_OS_NAME);
+   lua_pushliteral(L, LJ_ARCH_NAME);
++#endif
+   lua_pushinteger(L, LUAJIT_VERSION_NUM);  /* Deprecated. */
+   lua_pushliteral(L, LUAJIT_VERSION);
+   LJ_LIB_REG(L, LUA_JITLIBNAME, jit);
+diff --git a/src/lj_carith.c b/src/lj_carith.c
+index 10f46158..7dcdac88 100644
+--- a/src/lj_carith.c
++++ b/src/lj_carith.c
+@@ -45,7 +45,7 @@ static int carith_checkarg(lua_State *L, CTState *cts, CDArith *ca)
+ 	if (ctype_isref(ct->info)) ct = ctype_rawchild(cts, ct);
+       } else if (ctype_isfunc(ct->info)) {
+ 	CTypeID id0 = i ? ctype_typeid(cts, ca->ct[0]) : 0;
+-	p = (uint8_t *)*(void **)p;
++	p = (uint8_t *)cdata_getptr(p, CTSIZE_PTR);
+ 	ct = ctype_get(cts,
+ 	  lj_ctype_intern(cts, CTINFO(CT_PTR, CTALIGN_PTR|id), CTSIZE_PTR));
+ 	if (i) {  /* cts->tab may have been reallocated. */
+@@ -152,7 +152,7 @@ static int carith_ptr(lua_State *L, CTState *cts, CDArith *ca, MMS mm)
+   id = lj_ctype_intern(cts, CTINFO(CT_PTR, CTALIGN_PTR|ctype_cid(ctp->info)),
+ 		       CTSIZE_PTR);
+   cd = lj_cdata_new(cts, id, CTSIZE_PTR);
+-  *(uint8_t **)cdataptr(cd) = pp;
++  cdata_setptr(cdataptr(cd), CTSIZE_PTR, pp);
+   setcdataV(L, L->top-1, cd);
+   lj_gc_check(L);
+   return 1;
+@@ -330,7 +330,7 @@ uint64_t lj_carith_check64(lua_State *L, int narg, CTypeID *id)
+     CType *s = ctype_get(cts, sid);
+     uint64_t x;
+     if (ctype_isref(s->info)) {
+-      sp = *(void **)sp;
++      sp = (uint8_t *)cdata_getptr(sp, CTSIZE_PTR);
+       sid = ctype_cid(s->info);
+     }
+     s = ctype_raw(cts, sid);
+@@ -363,7 +363,7 @@ uint64_t lj_carith_checkbit64(lua_State *L, cTValue *o, CTypeID *id)
+     CType *s = ctype_get(cts, sid);
+     uint64_t x;
+     if (ctype_isref(s->info)) {
+-      sp = *(void **)sp;
++      sp = (uint8_t *)cdata_getptr(sp, CTSIZE_PTR);
+       sid = ctype_cid(s->info);
+     }
+     s = ctype_raw(cts, sid);
+diff --git a/src/lj_ccall.c b/src/lj_ccall.c
+index 1aae0d40..4f82f64d 100644
+--- a/src/lj_ccall.c
++++ b/src/lj_ccall.c
+@@ -1221,6 +1221,100 @@ static int ccall_get_results(lua_State *L, CTState *cts, CType *ct,
+   return lj_cconv_tv_ct(cts, ctr, 0, L->top-1, sp);
+ }
+ 
++#if LJ_GUEST32
++/* Runs the guest function fn with the given registers and stack words. Returns eax and edx in ret, or st(0) in fret
++** if that is not NULL. Defined by the program that hosts the guest.
++*/
++extern void lj_guest_call(uint32_t fn, uint32_t ecx, uint32_t edx, const uint32_t *stack, int nstack, uint32_t *ret,
++			  double *fret);
++
++/* Call guest function, with the calling conventions of 32 bit Windows. */
++static int ccall_guest(lua_State *L, CTState *cts, CType *ct, uint32_t fn)
++{
++  uint32_t stack[64], reg[2] = {0, 0}, ret[2];
++  double fret = 0;
++  MSize nsp = 0, nreg = 0, maxreg, narg;
++  TValue *o, *top = L->top;
++  CTInfo info = ct->info;  /* lj_ccall_ctid_vararg may invalidate ct. */
++  CTypeID id = ctype_typeid(cts, ct), fid = ct->sib;
++  CType *ctr = ctype_rawchild(cts, ct);
++  int gcsteps = 0, retref = 0, nret;
++  maxreg = ctype_cconv(info) == CTCC_FASTCALL ? 2 : ctype_cconv(info) == CTCC_THISCALL ? 1 : 0;
++  if (ctype_isvector(ctr->info) || ctype_iscomplex(ctr->info))
++    lj_err_caller(L, LJ_ERR_FFI_NYICALL);
++  if (ctype_isstruct(ctr->info)) {
++    CTSize sz = ctr->size;
++    GCcdata *cd = lj_cdata_new(cts, ctype_cid(info), sz);
++    setcdataV(L, L->top++, cd);
++    retref = !(sz == 1 || sz == 2 || sz == 4 || sz == 8);
++    if (retref) cdata_setptr(&stack[nsp++], CTSIZE_PTR, cdataptr(cd));
++    gcsteps++;
++  }
++  while (fid) {  /* Skip initial attributes. */
++    CType *ctf = ctype_get(cts, fid);
++    if (!ctype_isattrib(ctf->info)) break;
++    fid = ctf->sib;
++  }
++  for (o = L->base+1, narg = 1; o < top; o++, narg++) {
++    CTypeID did;
++    CType *d;
++    CTSize sz;
++    MSize n;
++    uint32_t *dp;
++    if (fid) {
++      CType *ctf = ctype_get(cts, fid);
++      fid = ctf->sib;
++      did = ctype_cid(ctf->info);
++    } else {
++      if (!(info & CTF_VARARG))
++	lj_err_caller(L, LJ_ERR_FFI_NUMARG);  /* Too many arguments. */
++      did = lj_ccall_ctid_vararg(cts, o);
++    }
++    d = ctype_raw(cts, did);
++    sz = d->size;
++    if (ctype_isvector(d->info) || ctype_iscomplex(d->info) ||
++	(ctype_isnum(d->info) && sz > 8))
++      lj_err_caller(L, LJ_ERR_FFI_NYICALL);
++    if (!ctype_isnum(d->info) && !ctype_isstruct(d->info)) sz = 4;
++    n = (sz + 3) >> 2;
++    if (n == 1 && nreg < maxreg && !ctype_isfp(d->info) && !ctype_isstruct(d->info)) {
++      dp = &reg[nreg++];
++    } else {
++      if (nsp + n > sizeof(stack)/sizeof(stack[0]))
++	lj_err_caller(L, LJ_ERR_FFI_NYICALL);
++      dp = &stack[nsp];
++      nsp += n;
++    }
++    memset(dp, 0, n*4);
++    lj_cconv_ct_tv(cts, d, (uint8_t *)dp, o, CCF_ARG(narg));
++    d = ctype_raw(cts, did);
++    if (ctype_isinteger_or_bool(d->info) && d->size < 4 && !(d->info & CTF_UNSIGNED))
++      *(int32_t *)dp = d->size == 1 ? (int32_t)*(int8_t *)dp : (int32_t)*(int16_t *)dp;
++  }
++  if (fid) lj_err_caller(L, LJ_ERR_FFI_NUMARG);  /* Too few arguments. */
++  ctr = ctype_rawchild(cts, ctype_get(cts, id));
++  lj_guest_call(fn, reg[0], reg[1], stack, (int)nsp, ret, ctype_isfp(ctr->info) ? &fret : NULL);
++  ctr = ctype_rawchild(cts, ctype_get(cts, id));  /* Table may have been reallocated. */
++  if (ctype_isvoid(ctr->info)) {
++    nret = 0;
++  } else {
++    nret = 1;
++    if (ctype_isstruct(ctr->info)) {
++      if (!retref) memcpy(cdataptr(cdataV(L->top-1)), ret, ctr->size);
++    } else if (ctype_isfp(ctr->info)) {
++      float f = (float)fret;
++      gcsteps += lj_cconv_tv_ct(cts, ctr, 0, L->top-1,
++				ctr->size == 4 ? (uint8_t *)&f : (uint8_t *)&fret);
++    } else {
++      gcsteps += lj_cconv_tv_ct(cts, ctr, 0, L->top-1, (uint8_t *)ret);
++    }
++  }
++  while (gcsteps-- > 0)
++    lj_gc_check(L);
++  return nret;
++}
++#endif
++
+ /* Call C function. */
+ int lj_ccall_func(lua_State *L, GCcdata *cd)
+ {
+@@ -1231,6 +1325,11 @@ int lj_ccall_func(lua_State *L, GCcdata *cd)
+     sz = ct->size;
+     ct = ctype_rawchild(cts, ct);
+   }
++#if LJ_GUEST32
++  UNUSED(sz); UNUSED(ccall_set_args); UNUSED(ccall_get_results);
++  if (ctype_isfunc(ct->info))
++    return ccall_guest(L, cts, ct, *(uint32_t *)cdataptr(cd));
++#endif
+   if (ctype_isfunc(ct->info)) {
+     CTypeID id = ctype_typeid(cts, ct);
+     CCallState cc;
+diff --git a/src/lj_cconv.c b/src/lj_cconv.c
+index 091675c7..efb4043a 100644
+--- a/src/lj_cconv.c
++++ b/src/lj_cconv.c
+@@ -225,7 +225,7 @@ void lj_cconv_ct_ct(CTState *cts, CType *d, CType *s,
+     if (!(flags & CCF_CAST)) goto err_conv;
+     sinfo = CTINFO(CT_NUM, CTF_UNSIGNED);
+     ssize = CTSIZE_PTR;
+-    tmpptr = sp;
++    cdata_setptr(&tmpptr, CTSIZE_PTR, sp);
+     sp = (uint8_t *)&tmpptr;
+     goto conv_I_I;
+ 
+@@ -562,7 +562,7 @@ void lj_cconv_ct_tv(CTState *cts, CType *d,
+     s = ctype_get(cts, sid);
+     if (ctype_isref(s->info)) {  /* Resolve reference for value. */
+       lj_assertCTS(s->size == CTSIZE_PTR, "ref is not pointer-sized");
+-      sp = *(void **)sp;
++      sp = (uint8_t *)cdata_getptr(sp, CTSIZE_PTR);
+       sid = ctype_cid(s->info);
+     }
+     s = ctype_raw(cts, sid);
+@@ -624,8 +624,13 @@ void lj_cconv_ct_tv(CTState *cts, CType *d,
+       tmpptr = ((SBufExt *)tmpptr)->r;
+   } else if (tvislightud(o)) {
+     tmpptr = lightudV(cts->g, o);
++#if LJ_GUEST32
++    /* Light userdata from the program is a guest address already. */
++    if (!((uintptr_t)tmpptr >> 32)) tmpptr = cdata_getptr(&tmpptr, 4);
++#endif
+   } else if (tvisfunc(o)) {
+-    void *p = lj_ccallback_new(cts, d, funcV(o));
++    void *p = LJ_GUEST32 ? NULL :  /* NYI: callbacks from guest code. */
++      lj_ccallback_new(cts, d, funcV(o));
+     if (p) {
+       *(void **)dp = p;
+       return;
+@@ -636,6 +641,9 @@ void lj_cconv_ct_tv(CTState *cts, CType *d,
+     cconv_err_convtv(cts, d, o, flags);
+   }
+   s = ctype_get(cts, sid);
++#if LJ_GUEST32
++  if (sp == (uint8_t *)&tmpptr) cdata_setptr(sp, CTSIZE_PTR, tmpptr);
++#endif
+ doconv:
+   if (ctype_isenum(d->info)) d = ctype_child(cts, d);
+   lj_cconv_ct_ct(cts, d, s, dp, sp, flags);
+diff --git a/src/lj_cdata.c b/src/lj_cdata.c
+index d78f580c..5d0db69d 100644
+--- a/src/lj_cdata.c
++++ b/src/lj_cdata.c
+@@ -21,7 +21,7 @@ GCcdata *lj_cdata_newref(CTState *cts, const void *p, CTypeID id)
+ {
+   CTypeID refid = lj_ctype_intern(cts, CTINFO_REF(id), CTSIZE_PTR);
+   GCcdata *cd = lj_cdata_new(cts, refid, CTSIZE_PTR);
+-  *(const void **)cdataptr(cd) = p;
++  cdata_setptr(cdataptr(cd), CTSIZE_PTR, p);
+   return cd;
+ }
+ 
+@@ -116,7 +116,7 @@ CType *lj_cdata_index(CTState *cts, GCcdata *cd, cTValue *key, uint8_t **pp,
+   /* Resolve reference for cdata object. */
+   if (ctype_isref(ct->info)) {
+     lj_assertCTS(ct->size == CTSIZE_PTR, "ref is not pointer-sized");
+-    p = *(uint8_t **)p;
++    p = (uint8_t *)cdata_getptr(p, CTSIZE_PTR);
+     ct = ctype_child(cts, ct);
+   }
+ 
+@@ -238,7 +238,7 @@ int lj_cdata_get(CTState *cts, CType *s, TValue *o, uint8_t *sp)
+   /* Resolve reference for field. */
+   if (ctype_isref(s->info)) {
+     lj_assertCTS(s->size == CTSIZE_PTR, "ref is not pointer-sized");
+-    sp = *(uint8_t **)sp;
++    sp = (uint8_t *)cdata_getptr(sp, CTSIZE_PTR);
+     sid = ctype_cid(s->info);
+     s = ctype_get(cts, sid);
+   }
+@@ -271,7 +271,7 @@ void lj_cdata_set(CTState *cts, CType *d, uint8_t *dp, TValue *o, CTInfo qual)
+   /* Resolve reference for field. */
+   if (ctype_isref(d->info)) {
+     lj_assertCTS(d->size == CTSIZE_PTR, "ref is not pointer-sized");
+-    dp = *(uint8_t **)dp;
++    dp = (uint8_t *)cdata_getptr(dp, CTSIZE_PTR);
+     d = ctype_child(cts, d);
+   }
+ 
+diff --git a/src/lj_cdata.h b/src/lj_cdata.h
+index e12d8d73..f0e94976 100644
+--- a/src/lj_cdata.h
++++ b/src/lj_cdata.h
+@@ -15,6 +15,11 @@
+ /* Get C data pointer. */
+ static LJ_AINLINE void *cdata_getptr(void *p, CTSize sz)
+ {
++#if LJ_GUEST32
++  uint32_t g = *(uint32_t *)p;
++  UNUSED(sz);
++  return g ? (void *)((uintptr_t)LJ_GUEST_BASE + g) : NULL;
++#endif
+   if (LJ_64 && sz == 4) {  /* Support 32 bit pointers on 64 bit targets. */
+     return ((void *)(uintptr_t)*(uint32_t *)p);
+   } else {
+@@ -26,6 +31,13 @@ static LJ_AINLINE void *cdata_getptr(void *p, CTSize sz)
+ /* Set C data pointer. */
+ static LJ_AINLINE void cdata_setptr(void *p, CTSize sz, const void *v)
+ {
++#if LJ_GUEST32
++  /* A pointer outside of guest memory becomes NULL. */
++  uintptr_t ofs = (uintptr_t)v - (uintptr_t)LJ_GUEST_BASE;
++  UNUSED(sz);
++  *(uint32_t *)p = (ofs >> 32) ? 0 : (uint32_t)ofs;
++  return;
++#endif
+   if (LJ_64 && sz == 4) {  /* Support 32 bit pointers on 64 bit targets. */
+     *(uint32_t *)p = (uint32_t)(uintptr_t)v;
+   } else {
+diff --git a/src/lj_clib.c b/src/lj_clib.c
+index 283b6e42..27b7dc2f 100644
+--- a/src/lj_clib.c
++++ b/src/lj_clib.c
+@@ -20,7 +20,62 @@
+ 
+ /* -- OS-specific functions ----------------------------------------------- */
+ 
+-#if LJ_TARGET_DLOPEN
++#if LJ_GUEST32
++
++/* Libraries of the guest, from the program that hosts it: a module handle (or 0 with a message in err), and a
++** symbol's guest address (or 0). Handle 0 is ffi.C: the C runtime and Windows' basic libraries.
++*/
++extern uint32_t lj_guest_loadlib(const char *name, char *err, size_t n);
++extern uint32_t lj_guest_getsym(uint32_t handle, const char *name);
++
++/* Stand-ins, for programs without a guest (such as the luajit executable). */
++__attribute__((weak)) uint32_t lj_guest_loadlib(const char *name, char *err, size_t n)
++{
++  UNUSED(name);
++  if (n) err[0] = 0;
++  return 0;
++}
++__attribute__((weak)) uint32_t lj_guest_getsym(uint32_t handle, const char *name)
++{
++  UNUSED(handle); UNUSED(name);
++  return 0;
++}
++__attribute__((weak)) void lj_guest_call(uint32_t fn, uint32_t ecx, uint32_t edx, const uint32_t *stack, int nstack,
++					 uint32_t *ret, double *fret)
++{
++  UNUSED(fn); UNUSED(ecx); UNUSED(edx); UNUSED(stack); UNUSED(nstack); UNUSED(fret);
++  ret[0] = ret[1] = 0;
++}
++
++#define CLIB_DEFHANDLE	NULL
++
++LJ_NORET LJ_NOINLINE static void clib_error(lua_State *L, const char *fmt,
++					    const char *name)
++{
++  lj_err_callermsg(L, lj_strfmt_pushf(L, fmt, name, "not found"));
++}
++
++static void *clib_loadlib(lua_State *L, const char *name, int global)
++{
++  char err[1024];
++  uint32_t h = lj_guest_loadlib(name, err, sizeof(err));
++  UNUSED(global);
++  if (!h) lj_err_callermsg(L, strdata(lj_str_newz(L, err)));
++  return (void *)(uintptr_t)h;
++}
++
++static void clib_unloadlib(CLibrary *cl)
++{
++  UNUSED(cl);
++}
++
++static void *clib_getsym(CLibrary *cl, const char *name)
++{
++  uint32_t a = lj_guest_getsym((uint32_t)(uintptr_t)cl->handle, name);
++  return a ? cdata_getptr(&a, 4) : NULL;
++}
++
++#elif LJ_TARGET_DLOPEN
+ 
+ #include <dlfcn.h>
+ #include <stdio.h>
+@@ -310,7 +365,7 @@ static void *clib_getsym(CLibrary *cl, const char *name)
+ 
+ /* -- C library indexing -------------------------------------------------- */
+ 
+-#if LJ_TARGET_X86 && LJ_ABI_WIN
++#if (LJ_TARGET_X86 && LJ_ABI_WIN) || LJ_GUEST32
+ /* Compute argument size for fastcall/stdcall functions. */
+ static CTSize clib_func_argsize(CTState *cts, CType *ct)
+ {
+@@ -365,7 +420,7 @@ TValue *lj_clib_index(lua_State *L, CLibrary *cl, GCstr *name)
+       GCcdata *cd;
+       lj_assertCTS(ctype_isfunc(ct->info) || ctype_isextern(ct->info),
+ 		   "unexpected ctype %08x in clib", ct->info);
+-#if LJ_TARGET_X86 && LJ_ABI_WIN
++#if (LJ_TARGET_X86 && LJ_ABI_WIN) || LJ_GUEST32
+       /* Retry with decorated name for fastcall/stdcall functions. */
+       if (!p && ctype_isfunc(ct->info)) {
+ 	CTInfo cconv = ctype_cconv(ct->info);
+@@ -385,7 +440,7 @@ TValue *lj_clib_index(lua_State *L, CLibrary *cl, GCstr *name)
+       SetLastError(oldwerr);
+ #endif
+       cd = lj_cdata_new(cts, id, CTSIZE_PTR);
+-      *(void **)cdataptr(cd) = p;
++      cdata_setptr(cdataptr(cd), CTSIZE_PTR, p);
+       setcdataV(L, tv, cd);
+       lj_gc_anybarriert(L, cl->cache);
+     }
+diff --git a/src/lj_cparse.c b/src/lj_cparse.c
+index 56e3e849..c2b52091 100644
+--- a/src/lj_cparse.c
++++ b/src/lj_cparse.c
+@@ -790,7 +790,7 @@ static void cp_push_attributes(CPDecl *decl)
+ {
+   CType *ct = &decl->stack[decl->pos];
+   if (ctype_isfunc(ct->info)) {  /* Ok to modify in-place. */
+-#if LJ_TARGET_X86
++#if LJ_TARGET_X86 || LJ_GUEST32
+     if ((decl->fattr & CTFP_CCONV))
+       ct->info = (ct->info & (CTMASK_NUM|CTF_VARARG|CTMASK_CID)) +
+ 		 (decl->fattr & ~CTMASK_CID);
+@@ -1098,7 +1098,7 @@ static void cp_decl_gccattribute(CPState *cp, CPDecl *decl)
+ 		"\006packed" "\012__packed__"
+ 		"\004mode" "\010__mode__"
+ 		"\013vector_size" "\017__vector_size__"
+-#if LJ_TARGET_X86
++#if LJ_TARGET_X86 || LJ_GUEST32
+ 		"\007regparm" "\013__regparm__"
+ 		"\005cdecl"  "\011__cdecl__"
+ 		"\010thiscall" "\014__thiscall__"
+@@ -1122,7 +1122,7 @@ static void cp_decl_gccattribute(CPState *cp, CPDecl *decl)
+ 	  if (vsize) CTF_INSERT(decl->attr, VSIZEP, lj_fls(vsize));
+ 	}
+ 	break;
+-#if LJ_TARGET_X86
++#if LJ_TARGET_X86 || LJ_GUEST32
+       case 8: case 9: /* regparm */
+ 	CTF_INSERT(decl->fattr, REGPARM, cp_decl_sizeattr(cp));
+ 	decl->fattr |= CTFP_CCONV;
+@@ -1200,7 +1200,7 @@ static void cp_decl_attributes(CPState *cp, CPDecl *decl)
+     case CTOK_ASM: cp_decl_asm(cp, decl); continue;
+     case CTOK_DECLSPEC: cp_decl_msvcattribute(cp, decl); continue;
+     case CTOK_CCDECL:
+-#if LJ_TARGET_X86
++#if LJ_TARGET_X86 || LJ_GUEST32
+       CTF_INSERT(decl->fattr, CCONV, cp->ct->size);
+       decl->fattr |= CTFP_CCONV;
+ #endif
+@@ -1581,7 +1581,7 @@ end_decl:
+       }
+     } else if ((cds & CDF_FP)) {
+       info = CTINFO(CT_NUM, CTF_FP);
+-      if ((cds & CDF_LONG)) sz = sizeof(long double);
++      if ((cds & CDF_LONG)) sz = LJ_GUEST32 ? 8 : sizeof(long double);
+     } else if ((cds & CDF_CHAR)) {
+       if ((cds & (CDF_CHAR|CDF_SIGNED|CDF_UNSIGNED)) == CDF_CHAR)
+ 	info |= CTF_UCHAR;  /* Handle platforms where char is unsigned. */
+@@ -1591,7 +1591,7 @@ end_decl:
+       sz = 8;
+     } else if ((cds & CDF_LONG)) {
+       info |= CTF_LONG;
+-      sz = sizeof(long);
++      sz = LJ_GUEST32 ? 4 : sizeof(long);
+     } else if (!sz) {
+       if (!(cds & (CDF_SIGNED|CDF_UNSIGNED)))
+ 	cp_errmsg(cp, cp->tok, LJ_ERR_FFI_DECLSPEC);
+diff --git a/src/lj_crecord.c b/src/lj_crecord.c
+index 7899720e..7a1f2bf2 100644
+--- a/src/lj_crecord.c
++++ b/src/lj_crecord.c
+@@ -40,6 +40,15 @@
+ /* Pass IR on to next optimization in chain (FOLD). */
+ #define emitir(ot, a, b)	(lj_ir_set(J, (ot), (a), (b)), lj_opt_fold(J))
+ 
++/* The recorder emits host pointers, so with LJ_GUEST32 all C data operations are left to the interpreter. The test
++** keeps the compiler from seeing the rest of a function as dead.
++*/
++#if LJ_GUEST32
++#define GUEST32_NYI(J)	do { if ((J)->L) lj_trace_err((J), LJ_TRERR_NYICALL); } while (0)
++#else
++#define GUEST32_NYI(J)	((void)0)
++#endif
++
+ #define emitconv(a, dt, st, flags) \
+   emitir(IRT(IR_CONV, (dt)), (a), (st)|((dt) << 5)|(flags))
+ 
+@@ -812,6 +821,7 @@ static void crec_index_bf(jit_State *J, RecordFFData *rd, TRef ptr, CTInfo info)
+ 
+ void LJ_FASTCALL recff_cdata_index(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   TRef idx, ptr = J->base[0];
+   ptrdiff_t ofs = sizeof(GCcdata);
+   GCcdata *cd = argv2cdata(J, ptr, &rd->argv[0]);
+@@ -1334,6 +1344,7 @@ static int crec_call(jit_State *J, RecordFFData *rd, GCcdata *cd)
+ 
+ void LJ_FASTCALL recff_cdata_call(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   CTState *cts = ctype_ctsG(J2G(J));
+   GCcdata *cd = argv2cdata(J, J->base[0], &rd->argv[0]);
+   CTypeID id = cd->ctypeid;
+@@ -1519,6 +1530,7 @@ static TRef crec_arith_meta(jit_State *J, TRef *sp, CType **s, CTState *cts,
+ 
+ void LJ_FASTCALL recff_cdata_arith(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   CTState *cts = ctype_cts(J->L);
+   MMS mm = (MMS)rd->data;
+   TRef sp[2];
+@@ -1629,6 +1641,7 @@ void LJ_FASTCALL recff_cdata_arith(jit_State *J, RecordFFData *rd)
+ 
+ void LJ_FASTCALL recff_clib_index(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   CTState *cts = ctype_ctsG(J2G(J));
+   if (tref_isudata(J->base[0]) && tref_isstr(J->base[1]) &&
+       udataV(&rd->argv[0])->udtype == UDTYPE_FFI_CLIB) {
+@@ -1680,11 +1693,13 @@ static TRef crec_toint(jit_State *J, CTState *cts, TRef sp, TValue *sval)
+ 
+ void LJ_FASTCALL recff_ffi_new(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   crec_alloc(J, rd, argv2ctype(J, J->base[0], &rd->argv[0]));
+ }
+ 
+ void LJ_FASTCALL recff_ffi_errno(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   UNUSED(rd);
+   if (J->base[0])
+     lj_trace_err(J, LJ_TRERR_NYICALL);
+@@ -1693,6 +1708,7 @@ void LJ_FASTCALL recff_ffi_errno(jit_State *J, RecordFFData *rd)
+ 
+ void LJ_FASTCALL recff_ffi_string(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   CTState *cts = ctype_ctsG(J2G(J));
+   TRef tr = J->base[0];
+   if (tr) {
+@@ -1710,6 +1726,7 @@ void LJ_FASTCALL recff_ffi_string(jit_State *J, RecordFFData *rd)
+ 
+ void LJ_FASTCALL recff_ffi_copy(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   CTState *cts = ctype_ctsG(J2G(J));
+   TRef trdst = J->base[0], trsrc = J->base[1], trlen = J->base[2];
+   if (trdst && trsrc && (trlen || tref_isstr(trsrc))) {
+@@ -1728,6 +1745,7 @@ void LJ_FASTCALL recff_ffi_copy(jit_State *J, RecordFFData *rd)
+ 
+ void LJ_FASTCALL recff_ffi_fill(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   CTState *cts = ctype_ctsG(J2G(J));
+   TRef trdst = J->base[0], trlen = J->base[1], trfill = J->base[2];
+   if (trdst && trlen) {
+@@ -1752,6 +1770,7 @@ void LJ_FASTCALL recff_ffi_fill(jit_State *J, RecordFFData *rd)
+ 
+ void LJ_FASTCALL recff_ffi_typeof(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   if (tref_iscdata(J->base[0])) {
+     TRef trid = lj_ir_kint(J, argv2ctype(J, J->base[0], &rd->argv[0]));
+     J->base[0] = emitir(IRTG(IR_CNEWI, IRT_CDATA),
+@@ -1764,6 +1783,7 @@ void LJ_FASTCALL recff_ffi_typeof(jit_State *J, RecordFFData *rd)
+ 
+ void LJ_FASTCALL recff_ffi_istype(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   argv2ctype(J, J->base[0], &rd->argv[0]);
+   if (tref_iscdata(J->base[1])) {
+     argv2ctype(J, J->base[1], &rd->argv[1]);
+@@ -1776,6 +1796,7 @@ void LJ_FASTCALL recff_ffi_istype(jit_State *J, RecordFFData *rd)
+ 
+ void LJ_FASTCALL recff_ffi_abi(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   if (tref_isstr(J->base[0])) {
+     /* Specialize to the ABI string to make the boolean result a constant. */
+     emitir(IRTG(IR_EQ, IRT_STR), J->base[0], lj_ir_kstr(J, strV(&rd->argv[0])));
+@@ -1789,6 +1810,7 @@ void LJ_FASTCALL recff_ffi_abi(jit_State *J, RecordFFData *rd)
+ /* Record ffi.sizeof(), ffi.alignof(), ffi.offsetof(). */
+ void LJ_FASTCALL recff_ffi_xof(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   CTypeID id = argv2ctype(J, J->base[0], &rd->argv[0]);
+   if (rd->data == FF_ffi_sizeof) {
+     CType *ct = lj_ctype_rawref(ctype_ctsG(J2G(J)), id);
+@@ -1806,6 +1828,7 @@ void LJ_FASTCALL recff_ffi_xof(jit_State *J, RecordFFData *rd)
+ 
+ void LJ_FASTCALL recff_ffi_gc(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   argv2cdata(J, J->base[0], &rd->argv[0]);
+   if (!J->base[1])
+     lj_trace_err(J, LJ_TRERR_BADTYPE);
+@@ -1830,6 +1853,7 @@ static CTypeID crec_bit64_type(CTState *cts, cTValue *tv)
+ 
+ static TRef crec_bit64_arg(jit_State *J, CType *d, TRef sp, TValue *sval)
+ {
++  if (tref_iscdata(sp)) GUEST32_NYI(J);
+   if (LJ_UNLIKELY(tref_isstr(sp))) {
+     if (lj_strscan_num(strV(sval), sval)) {
+       sp = emitir(IRTG(IR_STRTO, IRT_NUM), sp, 0);
+@@ -1974,6 +1998,7 @@ TRef recff_bit64_bitop(jit_State *J, TRef rb, TRef rc,
+ 
+ void LJ_FASTCALL lj_crecord_tonumber(jit_State *J, RecordFFData *rd)
+ {
++  GUEST32_NYI(J);
+   CTState *cts = ctype_ctsG(J2G(J));
+   CType *d, *ct = lj_ctype_rawref(cts, cdataV(&rd->argv[0])->ctypeid);
+   if (ctype_isenum(ct->info)) ct = ctype_child(cts, ct);
+@@ -1993,6 +2018,7 @@ void LJ_FASTCALL lj_crecord_tonumber(jit_State *J, RecordFFData *rd)
+ 
+ TRef lj_crecord_loadiu64(jit_State *J, TRef tr, cTValue *o)
+ {
++  GUEST32_NYI(J);
+   CTypeID id = argv2cdata(J, tr, o)->ctypeid;
+   if (!(id == CTID_INT64 || id == CTID_UINT64))
+     lj_trace_err(J, LJ_TRERR_BADTYPE);
+@@ -2004,6 +2030,7 @@ TRef lj_crecord_loadiu64(jit_State *J, TRef tr, cTValue *o)
+ #if LJ_HASBUFFER
+ TRef lj_crecord_topcvoid(jit_State *J, TRef tr, cTValue *o)
+ {
++  GUEST32_NYI(J);
+   CTState *cts = ctype_ctsG(J2G(J));
+   if (!tref_iscdata(tr)) lj_trace_err(J, LJ_TRERR_BADTYPE);
+   return crec_ct_tv(J, ctype_get(cts, CTID_P_CVOID), 0, tr, o);
+@@ -2011,6 +2038,7 @@ TRef lj_crecord_topcvoid(jit_State *J, TRef tr, cTValue *o)
+ 
+ TRef lj_crecord_topuint8(jit_State *J, TRef tr)
+ {
++  GUEST32_NYI(J);
+   return emitir(IRTG(IR_CNEWI, IRT_CDATA), lj_ir_kint(J, CTID_P_UINT8), tr);
+ }
+ #endif
+diff --git a/src/lj_ctype.c b/src/lj_ctype.c
+index 89bb1865..99a7a30b 100644
+--- a/src/lj_ctype.c
++++ b/src/lj_ctype.c
+@@ -25,8 +25,8 @@
+   _("__builtin_va_list",	P_VOID) \
+   _("__gnuc_va_list",		P_VOID) \
+   /* From stddef.h. */ \
+-  _("ptrdiff_t",		INT_PSZ) \
+-  _("size_t",			UINT_PSZ) \
++  _("ptrdiff_t",		INT_TPSZ) \
++  _("size_t",			UINT_TPSZ) \
+   _("wchar_t",			WCHAR) \
+   /* Subset of stdint.h. */ \
+   _("int8_t",			INT8) \
+@@ -39,10 +39,10 @@
+   _("uint32_t",			UINT32) \
+   _("uint64_t",			UINT64) \
+   _("uint128_t",		UINT128) \
+-  _("intptr_t",			INT_PSZ) \
+-  _("uintptr_t",		UINT_PSZ) \
++  _("intptr_t",			INT_TPSZ) \
++  _("uintptr_t",		UINT_TPSZ) \
+   /* From POSIX. */ \
+-  _("ssize_t",			INT_PSZ) \
++  _("ssize_t",			INT_TPSZ) \
+   /* End of typedef list. */
+ 
+ /* Keywords (only the ones we actually care for). */
+diff --git a/src/lj_ctype.h b/src/lj_ctype.h
+index 43d507b1..a87316de 100644
+--- a/src/lj_ctype.h
++++ b/src/lj_ctype.h
+@@ -245,8 +245,17 @@ typedef struct CTState {
+   (((info) & (CTMASK_NUM|CTATTRIB(CTMASK_ATTRIB))) == \
+    CTINFO(CT_ATTRIB, CTATTRIB(at)))
+ 
++/* LJ_GUEST32: the host of a recompiled 32 bit Windows program, whose memory is mapped at LJ_GUEST_BASE. The FFI
++** follows that program's ABI: pointers in C data are 4 bytes and hold guest addresses, and calls go to guest code.
++*/
++#ifdef LJ_GUEST_BASE
++#define LJ_GUEST32	1
++#else
++#define LJ_GUEST32	0
++#endif
++
+ /* Target-dependent sizes and alignments. */
+-#if LJ_64
++#if LJ_64 && !LJ_GUEST32
+ #define CTSIZE_PTR	8
+ #define CTALIGN_PTR	CTALIGN(3)
+ #else
+@@ -325,7 +334,16 @@ CTTYDEF(CTTYIDDEF)
+ #define CTID_UINT_PSZ	CTID_UINT32
+ #endif
+ 
+-#if LJ_ABI_WIN
++/* The types of size_t and the like. CTID_INT_PSZ is as wide as the host's ptrdiff_t. */
++#if LJ_GUEST32
++#define CTID_INT_TPSZ	CTID_INT32
++#define CTID_UINT_TPSZ	CTID_UINT32
++#else
++#define CTID_INT_TPSZ	CTID_INT_PSZ
++#define CTID_UINT_TPSZ	CTID_UINT_PSZ
++#endif
++
++#if LJ_ABI_WIN || LJ_GUEST32
+ #define CTID_WCHAR	CTID_UINT16
+ #elif LJ_TARGET_PPC
+ #define CTID_WCHAR	CTID_LINT32

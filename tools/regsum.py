@@ -165,6 +165,8 @@ def insn_ops(lifter, i, lines, ends_with_tail=None):
         return [("stop",)]
     if m in ("ret", "retn") or m.startswith("ret"):
         out.append(("ret", ops[0].imm if ops else 0))
+    elif i.address in lifter.p.pic_calls:
+        out.append(("push", None))
     elif m == "call":
         out.append(("call", target(ops[0])))
         if lifter.p.is_noreturn_call(i.address):

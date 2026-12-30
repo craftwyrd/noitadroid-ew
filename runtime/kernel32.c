@@ -276,7 +276,7 @@ HOST_STDCALL(kernel32, GetVersionExA, 4) {
 enum { HLE_MODULES_LO = 0xE0000000u, ERROR_MOD_NOT_FOUND = 126, ERROR_PROC_NOT_FOUND = 127 };
 static const char *const HLE_DLLS[] = {
     "kernel32.dll", "user32.dll", "gdi32.dll", "opengl32.dll", "shell32.dll", "shlwapi.dll", "ole32.dll",
-    "winmm.dll", "wininet.dll", "ws2_32.dll", "comdlg32.dll", "msvcr120.dll",
+    "winmm.dll", "wininet.dll", "ws2_32.dll", "ntdll.dll", "bcryptprimitives.dll", "comdlg32.dll", "msvcr120.dll",
     "SDL2.dll", "lua51.dll", "fmod.dll", "fmodstudio.dll", "steam_api.dll",
 };
 enum { NHLE_DLLS = sizeof HLE_DLLS / sizeof *HLE_DLLS };
@@ -299,6 +299,11 @@ HOST_STDCALL(kernel32, LoadLibraryA, 4) {
 
 HOST_STDCALL(kernel32, FreeLibrary, 4) { ret_i32(c, 1); }  // modules stay loaded
 
+// System DLLs whose newer functions callers look up and can do without.
+static int optional(const char *dll) {
+    return !strcmp(dll, "kernel32.dll") || !strcmp(dll, "ntdll.dll") || !strcmp(dll, "ws2_32.dll");
+}
+
 // GetProcAddress(module, name or ordinal).
 HOST_STDCALL(kernel32, GetProcAddress, 8) {
     uint32_t mod = ARG(0), sym = ARG(1);
@@ -307,7 +312,8 @@ HOST_STDCALL(kernel32, GetProcAddress, 8) {
     else snprintf(name, sizeof name, "%s", (const char *)P(sym));
     uint32_t i = (mod - HLE_MODULES_LO) / 0x10000, f;
     if (mod >= HLE_MODULES_LO && i < NHLE_DLLS && mod % 0x10000 == 0)
-        f = !strcmp(HLE_DLLS[i], "opengl32.dll") ? gl_proc_address(name) : rt_thunk(HLE_DLLS[i], name);
+        f = !strcmp(HLE_DLLS[i], "opengl32.dll") ? gl_proc_address(name)
+          : optional(HLE_DLLS[i]) && !rt_has_import(HLE_DLLS[i], name) ? 0 : rt_thunk(HLE_DLLS[i], name);
     else f = mod ? rt_export(mod, name) : 0;
     if (!f) wr32(c->fs_base + TEB_LAST_ERROR, ERROR_PROC_NOT_FOUND);
     ret_i32(c, f);

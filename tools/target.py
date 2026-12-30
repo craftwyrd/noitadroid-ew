@@ -28,6 +28,7 @@ if NAME not in ("mac", "linux", "android"):
     sys.exit(f"NOITADROID_TARGET={NAME}: expected mac, linux or android")
 APPLE = NAME == "mac"
 COMPAT = ROOT / "runtime/compat"
+MEM_HOST_BASE = "0x200000004000ull" if APPLE else "0x1000004000ull"  # as in runtime/cpu.h and compat.h
 DEPS = ROOT / ".local-deps"
 NDK = Path(os.environ.get("ANDROID_NDK_HOME") or DEPS / "ndk")
 ANDROID_API = 29

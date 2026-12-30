@@ -800,10 +800,11 @@ int main(int argc, char **argv) {
           && K32("GetLastError") == 122, 1);
     CHECK("CreateProcessW fails", K32("CreateProcessW", gws("x.exe"), 0, 0, 0, 0, 0, 0, 0, 0, 0) == 0
           && K32("GetLastError") == 2, 1);
-    // Offline sockets: the game's Socket::open (0x4326d0) gives up when WSAStartup fails.
+    // Sockets work, but not host names: the game's own online features stay off.
 #define WS(name, ...) (call(&c, "WS2_32.dll", name, sizeof((uint32_t[]){__VA_ARGS__}) / 4, (uint32_t[]){__VA_ARGS__}), c.eax)
-    CHECK("WSAStartup fails (WSASYSNOTREADY)", WS("WSAStartup", 0x202, heap_calloc(1, 400)), 10091);
-    CHECK("socket: INVALID_SOCKET", WS("socket", 2, 1, 0) == 0xffffffff && (call(&c, "WS2_32.dll", "WSAGetLastError", 0, NULL), c.eax) == 10093, 1);
+    CHECK("WSAStartup", WS("WSAStartup", 0x202, heap_calloc(1, 400)), 0);
+    CHECK("socket, closesocket", WS("closesocket", WS("socket", 2, 1, 0)), 0);
+    CHECK("closesocket: WSAENOTSOCK", WS("closesocket", 0xffffffff) == 0xffffffff && (call(&c, "WS2_32.dll", "WSAGetLastError", 0, NULL), c.eax) == 10038, 1);
     CHECK("gethostbyname: NULL", WS("gethostbyname", gs("irc.chat.twitch.tv")), 0);
     CHECK("connect/send/recv fail", WS("connect", 1, 0, 16) & WS("send", 1, 0, 0, 0) & WS("recv", 1, 0, 0, 0), 0xffffffff);
     CHECK("htons", WS("htons", 6667), 0x0b1a);

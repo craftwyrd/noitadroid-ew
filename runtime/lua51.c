@@ -32,6 +32,7 @@
 #include "heap.h"
 #include "hle.h"
 #include "host.h"
+#include "kernel32.h"
 #include "moddll.h"
 #include "proc.h"
 
@@ -114,6 +115,42 @@ static int trampoline(lua_State *L) {
     Saved s __attribute__((cleanup(restore))) = save(c);
     uint32_t arg = gp(L);
     return (int)call_guest(c, fn, 1, &arg);
+}
+
+// What LuaJIT's FFI needs of the guest (third_party/luajit.patch): its C data holds guest pointers, and its calls and
+// libraries are the guest's.
+void lj_guest_call(uint32_t fn, uint32_t ecx, uint32_t edx, const uint32_t *stack, int nstack, uint32_t *ret, double *fret) {
+    CPU *c = rt_thread_cpu;
+    if (!c) { fprintf(stderr, "lua51: ffi call of %#x on a thread without a guest CPU\n", fn); abort(); }
+    Saved s __attribute__((cleanup(restore))) = save(c);
+    c->ecx = ecx, c->edx = edx;
+    ret[0] = call_guest(c, fn, nstack, stack);
+    ret[1] = c->edx;
+    if (fret) *fret = c->st[c->st_top & 7];
+}
+
+uint32_t lj_guest_loadlib(const char *name, char *err, size_t n) {
+    char win[4096], path[4096];
+    const char *slash = strrchr(name, '\\'), *sl = strrchr(name, '/');
+    if (sl && (!slash || sl > slash)) slash = sl;
+    snprintf(win, sizeof win, "%s%s", name, strchr(slash ? slash : name, '.') ? "" : ".dll");
+    uint32_t h = slash ? 0 : hle_module(win);
+    if (h) return h;
+    if (!slash && (h = rt_module_base(win))) return h;
+    if (!host_path(win, path, sizeof path)) {
+        snprintf(err, n, "%s: The specified module could not be found.", win);
+        return 0;
+    }
+    return moddll_load(rt_thread_cpu, path, err, n);
+}
+
+uint32_t lj_guest_getsym(uint32_t handle, const char *name) {
+    static const char *const DEFAULTS[] = {"MSVCR120.dll", "KERNEL32.dll", "USER32.dll", "GDI32.dll"};
+    if (handle && rt_module_name(handle)) return rt_export(handle, name);
+    for (size_t i = 0; i < sizeof DEFAULTS / sizeof *DEFAULTS; i++)
+        if ((!handle || hle_module(DEFAULTS[i]) == handle) && rt_has_import(DEFAULTS[i], name))
+            return rt_thunk(DEFAULTS[i], name);
+    return 0;
 }
 
 // Mod sandbox.

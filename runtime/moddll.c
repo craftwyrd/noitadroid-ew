@@ -59,6 +59,8 @@ uint32_t moddll_load(CPU *c, const char *path, char *err, size_t n) {
         rt_bind_imports(m->base);
         fprintf(stderr, "[mina4mac] mod DLL %s at %#x\n", path, m->base);
         uint32_t args[] = {m->base, 1, 0};  // DLL_PROCESS_ATTACH, a dynamic load
+        uint32_t tls = rd32(m->base + rd32(m->base + 0x3c) + 24 + 96 + 8 * 9);
+        for (uint32_t cb = tls ? rd32(m->base + tls + 12) : 0; cb && rd32(cb); cb += 4) call_guest(c, rd32(cb), 3, args);
         if (!(call_guest(c, m->entry, 3, args) & 0xff)) {
             snprintf(err, n, "%s: DllMain failed", path);
             return 0;

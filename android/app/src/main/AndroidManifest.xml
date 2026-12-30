@@ -7,6 +7,8 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Mods' DLLs may use sockets (runtime/ws2_32.c). -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- The game files, saves and log are in /sdcard/noitadroid-steam (runtime/android_main.c). -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <!-- Building the game's code on the device (BuildService): a foreground service that keeps the CPU awake, and

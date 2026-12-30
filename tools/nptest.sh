@@ -8,7 +8,7 @@ SRC=$(realpath "${NOITA_DIR:-.local-deps/noita-steam}") RUN=$PWD/build/nptest
 rm -rf "$RUN"; mkdir -p "$RUN/game/mods"
 for f in "$SRC"/*; do [ "$(basename "$f")" = mods ] || ln -s "$f" "$RUN/game/"; done
 rm -f "$RUN/game/config.xml"; cp "$SRC/config.xml" "$RUN/game/"
-cp -r tools/nptest "$RUN/game/mods/nptest"; mkdir "$RUN/game/mods/quant.ew"; cp -r "$SRC/mods/quant.ew/NoitaPatcher" "$RUN/game/mods/quant.ew/"
+cp -r tools/nptest "$RUN/game/mods/nptest"; mkdir "$RUN/game/mods/quant.ew"; cp -r "$SRC/mods/quant.ew/"{NoitaPatcher,ewext.dll} "$RUN/game/mods/quant.ew/"
 S=$RUN/save/AppData/LocalLow/Nolla_Games_Noita; mkdir -p "$S/save00" "$S/save_shared"
 echo '<Mods><Mod enabled="1" name="nptest" settings_fold_open="0" workshop_item_id="0" ></Mod></Mods>' >"$S/save00/mod_config.xml"
 sed -E 's/mods_disclaimer_accepted="0"/mods_disclaimer_accepted="1"/; s/mods_sandbox_enabled="1"/mods_sandbox_enabled="0"/' "${CONFIG:?}" >"$S/save_shared/config.xml"

@@ -8,6 +8,7 @@ coverage report.
   uv run tools/discover.py [module]
 """
 import argparse
+import bisect
 import collections
 import pickle
 import sys
@@ -22,6 +23,7 @@ from pe import MODULES, build_dir, load  # noqa: E402
 
 
 # Mnemonics that compiled 32-bit user code never contains; seeing one means we are decoding data.
+REGS = {"eax", "ecx", "edx", "ebx", "ebp", "esi", "edi"}
 JUNK = {"in", "out", "insb", "insw", "insd", "outsb", "outsw", "outsd", "arpl", "bound", "les", "lds",
         "retf", "iretd", "hlt", "into", "int1", "salc", "aam", "aad", "daa", "das", "aaa", "aas",
         "lcall", "ljmp", "cli", "sti", "pushal", "popal", "popaw", "pushaw", "xlatb", "loope", "loopne",
@@ -53,6 +55,8 @@ def main():
     call_targets = set()
     jump_tables = {}  # jmp addr -> [targets]
     unresolved_indirect_jmp = []
+    pic_calls = set()  # "call next; pop reg", which only reads the address of `next` (LLVM without PC-relative data)
+    rel_tables = {}  # insn addr -> table of offsets from such an address, that it loads from
     import_calls = collections.Counter()
 
     # Some DLLs (msvcp120) merge .rdata into .text, so pointer seeds may point at data. There, weak
@@ -96,8 +100,16 @@ def main():
             insns[addr] = (i.size, i.mnemonic, i.op_str)
             m = i.mnemonic
             nxt = addr + i.size
+            if m == "call" and i.operands[0].type == x86.X86_OP_IMM and i.operands[0].imm & 0xFFFFFFFF == nxt \
+                    and 0x58 <= text[nxt - t_lo] <= 0x5F:
+                pic_calls.add(addr)
+                addr = nxt
+                continue
             if not (i.group(x86.X86_GRP_CALL) or i.group(x86.X86_GRP_JUMP)):
                 for op in i.operands:
+                    if op.type == x86.X86_OP_MEM and op.mem.index != 0 and op.mem.scale == 4 and op.mem.base == 0 \
+                            and m in ("mov", "add") and t_lo <= op.mem.disp & 0xFFFFFFFF < t_hi:
+                        rel_tables[addr] = op.mem.disp & 0xFFFFFFFF
                     if op.type == x86.X86_OP_IMM:
                         v = op.imm & 0xFFFFFFFF
                         if t_lo <= v < t_hi and any(r in reloc_site_set for r in range(addr + 1, nxt)) \
@@ -146,6 +158,42 @@ def main():
             cov.update(range(a, a + sz))
         return cov
 
+    def relative_tables():
+        """Jumps through tables of offsets from a pic_calls address: which table a "jmp reg" uses isn't followed, so it
+        gets the targets of all tables of its function (the code up to the next start). Returns new targets."""
+        starts = sorted(call_targets)
+        func = lambda a: bisect.bisect_right(starts, a)  # noqa: E731
+        bases, tables, new = collections.defaultdict(list), collections.defaultdict(set), []
+        for a in pic_calls:
+            bases[func(a)].append(a + 5)
+        for a, tbl in rel_tables.items():
+            if func(a) in bases:
+                tables[func(a)].add(tbl)
+        known = set(rel_tables.values())
+        targets = {}
+        for f, tbls in tables.items():
+            lo, hi = starts[f - 1], starts[f] if f < len(starts) else t_hi
+            targets[f] = set()
+            for tbl in tbls:
+                best = []
+                for base in bases[f]:
+                    out, p = [], tbl
+                    while p + 4 <= t_hi and p not in insns and (p == tbl or p not in known):
+                        v = base + img.u32(p) & 0xFFFFFFFF
+                        if not lo <= v < hi:
+                            break
+                        out.append(v)
+                        p += 4
+                    best = max(best, out, key=len)
+                targets[f].update(best)
+        for a in unresolved_indirect_jmp:
+            if insns[a][2] in REGS and targets.get(func(a)):
+                tgts = sorted(targets[func(a)])
+                if jump_tables.get(a) != (None, tgts):
+                    jump_tables[a] = (None, tgts)
+                    new += tgts
+        return new
+
     t0 = time.time()
     while work:
         while work:
@@ -160,6 +208,8 @@ def main():
                    and v not in seen_starts and v not in cov and plausible(v)}
             call_targets.update(new)
             work.extend(new)
+        if not work and pic_calls:
+            work.extend(v for v in relative_tables() if v not in seen_starts)
     dt = time.time() - t0
 
     covered = sum(s for s, _, _ in insns.values())
@@ -179,7 +229,7 @@ def main():
     OUT = build_dir(args.module)
     OUT.mkdir(parents=True, exist_ok=True)
     with open(OUT / "discover.pkl", "wb") as f:
-        pickle.dump(dict(insns=insns, calls=sorted(call_targets), jump_tables=jump_tables,
+        pickle.dump(dict(insns=insns, calls=sorted(call_targets), jump_tables=jump_tables, pic_calls=pic_calls,
                          unresolved=unresolved_indirect_jmp, import_calls=import_calls), f)
 
     tsz = t_hi - t_lo

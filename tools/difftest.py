@@ -16,10 +16,12 @@ from unicorn import x86_const as X
 
 sys.path.insert(0, str(Path(__file__).parent))
 from lift import FnLifter, Program, ROOT  # noqa: E402
-from pe import build_dir  # noqa: E402
+from pe import MODULES, build_dir  # noqa: E402
 
 BUILD = ROOT / "build"
-MOD = build_dir("noita")  # difftest only covers noita.exe for now
+MODULE = os.environ.get("DIFFTEST_MODULE", "noita")  # insntest --module sets it; difftest itself only covers noita.exe
+MOD = build_dir(MODULE)
+BASE = MODULES[MODULE][1]
 GEN = MOD / "testgen"
 STACK_LO, STACK_SZ = 0x08000000, 0x10000
 SCRATCH_LO, SCRATCH_SZ = 0x10000000, 0x40000
@@ -181,7 +183,7 @@ def run_native(exe, func, regs, xmm, regions, data_region, tmp):
         for a, d in all_regions:
             f.write(struct.pack("<II", a, len(d)))
             f.write(d)
-    p = subprocess.run([str(exe), str(snap), str(res), str(MOD / "image.bin"), "400000"], capture_output=True, timeout=10)
+    p = subprocess.run([str(exe), str(snap), str(res), str(MOD / "image.bin"), f"{BASE:x}"], capture_output=True, timeout=10)
     if p.returncode != 0:
         return None, p.stderr.decode().strip() or f"exit {p.returncode}"
     b = res.read_bytes()

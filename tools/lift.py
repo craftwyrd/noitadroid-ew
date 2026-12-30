@@ -62,11 +62,12 @@ class Program:
         self.img = load(module)
         d = pickle.load(open(build_dir(module) / "discover.pkl", "rb"))
         self.insns = d["insns"]
-        self.jump_tables = d["jump_tables"]
+        self.jump_tables = d["jump_tables"]  # jump -> (table of its targets, or None when the operand is one of them, targets)
+        self.pic_calls = d.get("pic_calls", set())  # "call next; pop reg"
         self.all_starts = set(d["calls"])
         self.direct_calls = set()
         for a, (s, m, o) in self.insns.items():
-            if m == "call" and o.startswith("0x"):
+            if m == "call" and o.startswith("0x") and a not in self.pic_calls:
                 self.direct_calls.add(int(o, 16))
         self.t_lo, self.t_hi = self.img.section(".text")
         self.md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
@@ -350,6 +351,8 @@ class FnLifter:
         self.lines.append(("in", target, self.cur.address))
 
     def call_direct(self, target, ret_addr, tail=False):
+        if not self.p.t_lo <= target < self.p.t_hi:  # data decoded as code
+            raise Unsupported(f"call out of the module {target:#x}")
         if not tail:
             self.emit(f"esp -= 4; wr32(esp, {ret_addr:#x}u);")
         self.sync_out()
@@ -530,12 +533,24 @@ class FnLifter:
                 self.wr(ops[0], "r_")
                 self.emit("}")
         elif m == "mul":
-            if ops[0].size != 4:
-                raise Unsupported("mul r/m8/16")
+            if ops[0].size == 1:
+                self.emit(f"{{ uint32_t r_ = (eax & 0xffu) * {self.rd(ops[0])}; eax = (eax & 0xffff0000u) | r_; cf = of = r_ > 0xff; }}")
+                return
+            if ops[0].size == 2:
+                self.emit(f"{{ uint32_t r_ = (eax & 0xffffu) * (uint32_t){self.rd(ops[0])}; eax = (eax & 0xffff0000u) | (uint16_t)r_;"
+                          f" edx = (edx & 0xffff0000u) | (r_ >> 16); cf = of = r_ > 0xffff; }}")
+                return
             self.emit(f"{{ uint64_t r_ = (uint64_t)eax * {self.rd(ops[0])}; eax = (uint32_t)r_; edx = (uint32_t)(r_ >> 32); cf = of = edx != 0; }}")
         elif m in ("div", "idiv"):
-            if ops[0].size != 4:
-                raise Unsupported("div r/m8/16")
+            if ops[0].size != 4 and m == "idiv":
+                raise Unsupported("idiv r/m8/16")
+            if ops[0].size == 1:
+                self.emit(f"{{ uint32_t n_ = eax & 0xffffu, d_ = {self.rd(ops[0])}; eax = (eax & 0xffff0000u) | ((n_ / d_) & 0xff) | ((n_ % d_) << 8); }}")
+                return
+            if ops[0].size == 2:
+                self.emit(f"{{ uint32_t n_ = (edx << 16) | (eax & 0xffffu), d_ = {self.rd(ops[0])}; eax = (eax & 0xffff0000u) | (uint16_t)(n_ / d_);"
+                          f" edx = (edx & 0xffff0000u) | (n_ % d_); }}")
+                return
             if m == "div":
                 self.emit(f"{{ uint64_t n_ = ((uint64_t)edx << 32) | eax; uint32_t d_ = {self.rd(ops[0])}; eax = (uint32_t)(n_ / d_); edx = (uint32_t)(n_ % d_); }}")
             else:
@@ -584,12 +599,27 @@ class FnLifter:
             self.emit(f"{{ uint32_t s_ = {self.rd(ops[1])}; zf = s_ == 0; if (s_) {{")
             self.wr(ops[0], "31 - __builtin_clz(s_)" if m == "bsr" else "__builtin_ctz(s_)")
             self.emit("} }")
-        elif m == "bts":
-            if ops[0].type != x86.X86_OP_REG:
-                raise Unsupported("bts mem")
-            self.emit(f"{{ unsigned b_ = {self.rd(ops[1], 1)} & 31; uint32_t v_ = {self.rd(ops[0])}; cf = (v_ >> b_) & 1;")
-            self.wr(ops[0], "v_ | (1u << b_)")
+        elif m == "tzcnt":
+            self.emit(f"{{ uint32_t s_ = {self.rd(ops[1])}, r_ = s_ ? (uint32_t)__builtin_ctz(s_) : {8 * ops[0].size}; cf = s_ == 0; zf = r_ == 0;")
+            self.wr(ops[0], "r_")
             self.emit("}")
+        elif m in ("bt", "bts", "btr", "btc"):
+            if ops[0].type != x86.X86_OP_REG and ops[1].type != x86.X86_OP_IMM:
+                raise Unsupported(f"{m} mem, reg")  # a bit string: the offset reaches past the operand
+            if ops[0].size != 4:
+                raise Unsupported(f"{m} r/m16")
+            self.emit(f"{{ unsigned b_ = {self.rd(ops[1], 1)} & 31; uint32_t v_ = {self.rd(ops[0])}; cf = (v_ >> b_) & 1;")
+            if m != "bt":
+                self.wr(ops[0], {"bts": "v_ | (1u << b_)", "btr": "v_ & ~(1u << b_)", "btc": "v_ ^ (1u << b_)"}[m])
+            self.emit("}")
+        elif m in ("cbw",):
+            self.emit("eax = (eax & 0xffff0000u) | (uint16_t)(int16_t)(int8_t)eax;")
+        elif m == "cwd":
+            self.emit("edx = (edx & 0xffff0000u) | (uint16_t)((int16_t)eax >> 15);")
+        elif m == "pause":
+            pass
+        elif m in ("mfence", "lfence", "sfence"):
+            self.emit("__atomic_thread_fence(__ATOMIC_SEQ_CST);")
         elif m.startswith("set"):
             self.wr(ops[0], CC[m[3:]])
         elif m.startswith("cmov"):
@@ -649,6 +679,9 @@ class FnLifter:
         elif m == "cmpxchg8b":
             self.emit(f"{{ uint64_t e_ = ((uint64_t)edx << 32) | eax, m_ = lk_cas64({a}, e_, ((uint64_t)ecx << 32) | ebx);"
                       " zf = m_ == e_; eax = (uint32_t)m_; edx = (uint32_t)(m_ >> 32); }")
+        elif m in ("bts", "btr", "btc") and ops[1].type == x86.X86_OP_IMM and sz == 4:
+            bit, fn, v = ops[1].imm & 31, {"bts": "or", "btr": "and", "btc": "xor"}[m], 1 << (ops[1].imm & 31)
+            self.emit(f"cf = (lk_{fn}32({a}, {(~v if m == 'btr' else v) & 0xffffffff:#x}u) >> {bit}) & 1;")
         elif m in ("add", "sub", "inc", "dec", "and", "or", "xor"):
             b = "1" if m in ("inc", "dec") else self.rd(ops[1], sz)
             fn = {"inc": "add", "dec": "sub"}.get(m, m)
@@ -685,6 +718,12 @@ class FnLifter:
                 self.emit(self.goto(t))
         elif i.address in self.p.jump_tables:
             tbl, tgts = self.p.jump_tables[i.address]
+            if tbl is None:
+                self.emit(f"switch ({self.rd(op, 4)}) {{")
+                for t in tgts:
+                    self.emit(f"case {t:#x}u: {self.goto(t)}")
+                self.emit(f"default: guest_unimpl(c, {i.address:#x}u, \"jump target\"); return; }}")
+                return
             idx = self.reg_name(op.mem.index)
             self.emit(f"switch ({idx}) {{")
             for k, t in enumerate(tgts):
@@ -697,7 +736,9 @@ class FnLifter:
     def lift_call(self, i):
         op = i.operands[0]
         ret = i.address + i.size
-        if op.type == x86.X86_OP_IMM:
+        if i.address in self.p.pic_calls:
+            self.emit(f"esp -= 4; wr32(esp, {ret:#x}u);")
+        elif op.type == x86.X86_OP_IMM:
             self.call_direct(op.imm & 0xffffffff, ret)
         else:
             key = self.note_import(op)
@@ -792,6 +833,13 @@ class FnLifter:
             self.emit(f"wr16({self.addr(ops[0].mem)}, c->fpu_cw);")
         elif m == "fldcw":
             self.emit(f"c->fpu_cw = rd16({self.addr(ops[0].mem)});")
+        elif m == "fpatan":
+            self.emit("ST(1) = __builtin_atan2(ST(1), ST(0)); st_pop(c);")
+        elif m == "fxam":  # C1: sign; C3 C2 C0: 001 NaN, 010 normal, 011 infinity, 100 zero, 110 denormal
+            self.emit("{ double a_ = ST(0); c->fpu_sw = (__builtin_signbit(a_) ? 0x200 : 0) | (a_ != a_ ? 0x100 : __builtin_isinf(a_) ? 0x500 "
+                      ": a_ == 0 ? 0x4000 : __builtin_isnormal(a_) ? 0x400 : 0x4400); }")
+        elif m == "fninit":
+            self.emit("c->fpu_cw = 0x37f; c->fpu_sw = 0; c->st_top = 0;")
         elif m.startswith("fcmov"):
             cc = {"fcmovb": "cf", "fcmovnb": "!cf", "fcmove": "zf", "fcmovne": "!zf", "fcmovbe": "(cf|zf)",
                   "fcmovnbe": "!(cf|zf)", "fcmovu": "pf", "fcmovnu": "!pf"}[m]
@@ -837,7 +885,34 @@ class FnLifter:
             "paddw": (8, "u16", "a_.u16[k_] + b_.u16[k_]"),
             "paddd": (4, "u32", "a_.u32[k_] + b_.u32[k_]"),
             "paddq": (2, "u64", "a_.u64[k_] + b_.u64[k_]"),
+            "psubb": (16, "b", "a_.b[k_] - b_.b[k_]"),
             "psubw": (8, "u16", "a_.u16[k_] - b_.u16[k_]"),
+            "psubusb": (16, "b", "a_.b[k_] > b_.b[k_] ? a_.b[k_] - b_.b[k_] : 0"),
+            "psubusw": (8, "u16", "a_.u16[k_] > b_.u16[k_] ? a_.u16[k_] - b_.u16[k_] : 0"),
+            "pcmpeqb": (16, "b", "a_.b[k_] == b_.b[k_] ? 0xff : 0"),
+            "pcmpeqw": (8, "u16", "a_.u16[k_] == b_.u16[k_] ? 0xffff : 0"),
+            "pcmpeqd": (4, "u32", "a_.u32[k_] == b_.u32[k_] ? 0xffffffffu : 0"),
+            "pcmpgtb": (16, "b", "(int8_t)a_.b[k_] > (int8_t)b_.b[k_] ? 0xff : 0"),
+            "pcmpgtw": (8, "u16", "a_.i16[k_] > b_.i16[k_] ? 0xffff : 0"),
+            "pmaxub": (16, "b", "a_.b[k_] > b_.b[k_] ? a_.b[k_] : b_.b[k_]"),
+            "pminub": (16, "b", "a_.b[k_] < b_.b[k_] ? a_.b[k_] : b_.b[k_]"),
+            "pmaxsw": (8, "i16", "a_.i16[k_] > b_.i16[k_] ? a_.i16[k_] : b_.i16[k_]"),
+            "pminsw": (8, "i16", "a_.i16[k_] < b_.i16[k_] ? a_.i16[k_] : b_.i16[k_]"),
+            "pavgb": (16, "b", "(a_.b[k_] + b_.b[k_] + 1) >> 1"),
+            "pmullw": (8, "u16", "(uint16_t)((uint32_t)a_.u16[k_] * b_.u16[k_])"),
+            "pmulhuw": (8, "u16", "(uint16_t)(((uint32_t)a_.u16[k_] * b_.u16[k_]) >> 16)"),
+            "pmuludq": (2, "u64", "(uint64_t)a_.u32[2*k_] * b_.u32[2*k_]"),
+            "psadbw": (2, "u64", "xmm_sad(a_, b_, k_)"),
+            "addps": (4, "f32", "a_.f32[k_] + b_.f32[k_]"),
+            "divps": (4, "f32", "a_.f32[k_] / b_.f32[k_]"),
+            "minps": (4, "f32", "a_.f32[k_] < b_.f32[k_] ? a_.f32[k_] : b_.f32[k_]"),
+            "addpd": (2, "f64", "a_.f64[k_] + b_.f64[k_]"),
+            "divpd": (2, "f64", "a_.f64[k_] / b_.f64[k_]"),
+            "minpd": (2, "f64", "a_.f64[k_] < b_.f64[k_] ? a_.f64[k_] : b_.f64[k_]"),
+            "maxpd": (2, "f64", "a_.f64[k_] > b_.f64[k_] ? a_.f64[k_] : b_.f64[k_]"),
+            "andnps": (2, "u64", "~a_.u64[k_] & b_.u64[k_]"),
+            "andnpd": (2, "u64", "~a_.u64[k_] & b_.u64[k_]"),
+            "packsswb": (16, "b", "(uint8_t)sat8(k_ < 8 ? a_.i16[k_] : b_.i16[k_ - 8])"),
             "psubd": (4, "u32", "a_.u32[k_] - b_.u32[k_]"),
             "psubq": (2, "u64", "a_.u64[k_] - b_.u64[k_]"),
             "pcmpgtd": (4, "u32", "a_.i32[k_] > b_.i32[k_] ? 0xffffffffu : 0"),
@@ -848,6 +923,7 @@ class FnLifter:
             "packuswb": (16, "b", "usat8(k_ < 8 ? a_.i16[k_] : b_.i16[k_ - 8])"),
         }
         shifts = {"psllw": (8, "u16", "<<", 16), "psrlw": (8, "u16", ">>", 16), "psraw": (8, "i16", ">>", 16),
+                  "pslld": (4, "u32", "<<", 32), "psrld": (4, "u32", ">>", 32),
                   "psrad": (4, "i32", ">>", 32), "psllq": (2, "u64", "<<", 64), "psrlq": (2, "u64", ">>", 64)}
         if m in packed_int:
             lanes(*packed_int[m])
@@ -875,7 +951,7 @@ class FnLifter:
                 self.emit(f"{X(ops[0])}.u64[1] = 0; {X(ops[0])}.u64[0] = rd64({self.addr(ops[1].mem)});")
             else:
                 self.emit(f"wr64({self.addr(ops[0].mem)}, {X(ops[1])}.u64[0]);")
-        elif m in ("movaps", "movups", "movdqu", "movdqa", "movapd", "movupd"):
+        elif m in ("movaps", "movups", "movdqu", "movdqa", "movapd", "movupd", "movntps", "movntdq"):
             if isx(ops[0]):
                 self.emit(f"{{ Xmm t_; memcpy(&t_, &{src128(ops[1])}, 16); {X(ops[0])} = t_; }}")
             else:
@@ -908,9 +984,9 @@ class FnLifter:
                 else:
                     self.emit(f"{d} = {d} {'*' if m.startswith('mul') else '-'} s_.{f}[{k}];")
             self.emit("}")
-        elif m in ("xorps", "xorpd", "andpd", "orps", "pxor", "pand", "por", "pandn"):
-            o = {"xorps": "^", "xorpd": "^", "pxor": "^", "andpd": "&", "pand": "&", "pandn": "&",
-                 "orps": "|", "por": "|"}[m]
+        elif m in ("xorps", "xorpd", "andpd", "andps", "orps", "orpd", "pxor", "pand", "por", "pandn"):
+            o = {"xorps": "^", "xorpd": "^", "pxor": "^", "andpd": "&", "andps": "&", "pand": "&", "pandn": "&",
+                 "orps": "|", "orpd": "|", "por": "|"}[m]
             if isx(ops[1]) and ops[0].reg == ops[1].reg and o == "^":
                 self.emit(f"{X(ops[0])}.u64[0] = 0; {X(ops[0])}.u64[1] = 0;")
             else:
@@ -936,6 +1012,37 @@ class FnLifter:
             self.emit(f"{X(ops[0])}.f32[0] = (float){src64f(ops[1])};")
         elif m == "cvtsi2sd":
             self.emit(f"{X(ops[0])}.f64[0] = (double)(int32_t){self.rd(ops[1], 4)};")
+        elif m == "cvtsi2ss":
+            self.emit(f"{X(ops[0])}.f32[0] = (float)(int32_t){self.rd(ops[1], 4)};")
+        elif m in ("minss", "maxss", "minsd", "maxsd"):  # the source when either is a NaN or both are zeros
+            f = "f32" if m.endswith("ss") else "f64"
+            b = src32f(ops[1]) if f == "f32" else src64f(ops[1])
+            self.emit(f"{{ __typeof__({X(ops[0])}.{f}[0]) a_ = {X(ops[0])}.{f}[0], b_ = {b}; "
+                      f"{X(ops[0])}.{f}[0] = a_ {'<' if m.startswith('min') else '>'} b_ ? a_ : b_; }}")
+        elif m in ("sqrtss", "sqrtsd"):
+            f, v = ("f32", f"__builtin_sqrtf({src32f(ops[1])})") if m == "sqrtss" else ("f64", f"__builtin_sqrt({src64f(ops[1])})")
+            self.emit(f"{X(ops[0])}.{f}[0] = {v};")
+        elif m in ("pmovmskb", "movmskps", "movmskpd"):
+            n, f, sh = {"pmovmskb": (16, "b", 7), "movmskps": (4, "u32", 31), "movmskpd": (2, "u64", 63)}[m]
+            if n == 16:
+                self.wr(ops[0], f"xmm_movmskb({X(ops[1])})", 4)
+            else:
+                self.wr(ops[0], "|".join(f"((uint32_t)({X(ops[1])}.{f}[{k}] >> {sh}) << {k})" for k in range(n)), 4)
+        elif m in ("pshuflw", "pshufhw"):
+            imm, base = ops[2].imm, 0 if m == "pshuflw" else 4
+            self.emit(f"{{ Xmm s_ = {src128(ops[1])}; {X(ops[0])} = s_;"
+                      + "".join(f" {X(ops[0])}.u16[{base + k}] = s_.u16[{base + ((imm >> (2 * k)) & 3)}];" for k in range(4)) + " }")
+        elif m == "pextrw":
+            self.wr(ops[0], f"{X(ops[1])}.u16[{ops[2].imm & 7}]")
+        elif m in ("movhps", "movhpd"):
+            if isx(ops[0]):
+                self.emit(f"{X(ops[0])}.u64[1] = rd64({self.addr(ops[1].mem)});")
+            else:
+                self.emit(f"wr64({self.addr(ops[0].mem)}, {X(ops[1])}.u64[1]);")
+        elif m == "movlhps":
+            self.emit(f"{X(ops[0])}.u64[1] = {X(ops[1])}.u64[0];")
+        elif m == "movhlps":
+            self.emit(f"{X(ops[0])}.u64[0] = {X(ops[1])}.u64[1];")
         elif m == "cvtdq2ps":
             self.emit(f"{{ Xmm s_ = {src128(ops[1])}; for (int k_ = 0; k_ < 4; k_++) {X(ops[0])}.f32[k_] = (float)(int32_t)s_.u32[k_]; }}")
         elif m == "cvtdq2pd":
@@ -979,7 +1086,7 @@ class FnLifter:
             self.emit(f"{{ Xmm a_ = {X(ops[0])}, r_ = {{0}}; for (int k_ = {n}; k_ < 16; k_++) r_.b[k_] = a_.b[k_ - {n}]; {X(ops[0])} = r_; }}")
         elif m == "pinsrw":
             self.emit(f"{X(ops[0])}.u16[{ops[2].imm & 7}] = {self.rd(ops[1], 2)};")
-        elif m == "movlpd":
+        elif m in ("movlpd", "movlps"):
             if isx(ops[0]):
                 self.emit(f"{X(ops[0])}.u64[0] = rd64({self.addr(ops[1].mem)});")
             else:

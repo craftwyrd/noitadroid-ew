@@ -26,6 +26,14 @@ HOST_CDECL(msvcr120, _dtest) {  // (double *): FP_INFINITE 1, FP_NAN 2, FP_NORMA
     ret_i32(c, k == FP_INFINITE ? 1 : k == FP_NAN ? 2 : k == FP_NORMAL ? -1 : k == FP_SUBNORMAL ? -2 : 0);
 }
 
+// _except1(int flags, int opcode, double arg1, double result, unsigned cw): reports a math function's floating point
+// exceptions, then puts its caller's control word back. They are always masked here, so the result stands. The game's
+// double -> int64 conversion calls it for values that don't fit.
+HOST_CDECL(msvcr120, _except1) {
+    c->fpu_cw = (uint16_t)ARG(6);
+    ret_f64(c, ARG_F64(4));
+}
+
 static void ci2(CPU *c, double (*f)(double, double)) {
     double x0 = ST(0), x1 = ST(1);
     st_pop(c);

@@ -89,6 +89,17 @@ static inline void pf_cell(uint32_t slot) {
 static inline int16_t sat16(int32_t v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v; }
 static inline uint8_t usat8(int16_t v) { return v > 255 ? 255 : v < 0 ? 0 : (uint8_t)v; }
 
+static inline int8_t sat8(int16_t v) { return v > 127 ? 127 : v < -128 ? -128 : (int8_t)v; }
+static inline uint32_t xmm_movmskb(Xmm a) {  // the 8 sign bits of each half, gathered by a multiplication
+    uint64_t m = 0x8080808080808080ull, g = 0x0002040810204081ull;
+    return (uint32_t)(((a.u64[0] & m) * g) >> 56) | (uint32_t)(((a.u64[1] & m) * g) >> 56) << 8;
+}
+static inline uint64_t xmm_sad(Xmm a, Xmm b, int half) {
+    uint64_t s = 0;
+    for (int k = 8 * half; k < 8 * half + 8; k++) s += a.b[k] > b.b[k] ? a.b[k] - b.b[k] : b.b[k] - a.b[k];
+    return s;
+}
+
 static inline int parity8(uint32_t v) { return !__builtin_parity(v & 0xff); }
 
 // x86 cvtt*2si semantics: out-of-range / NaN produce 0x80000000.

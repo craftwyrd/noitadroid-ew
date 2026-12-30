@@ -41,7 +41,9 @@ SDL_USERS = {"gles.c", "android_main.c"}
 
 
 def sources():
-    chunks = [c for m in ("noita", "msvcp120") for c in sorted((ROOT / "build" / m / "gen").glob("chunk*.c"))]
+    if not (HOST_GEN / "modules.txt").exists():
+        sys.exit("no recompiled C: run tools/build_all.py (the host build) first")
+    chunks = [c for m in (HOST_GEN / "modules.txt").read_text().split() for c in sorted((ROOT / "build" / m / "gen").glob("chunk*.c"))]
     if not chunks or not (HOST_GEN / "table.c").exists():
         sys.exit("no recompiled C: run tools/build_all.py (the host build) first")
     runtime = ("rt.c", *build_all.LAUNCHER, *build_all.SDL, *build_all.LUA, *build_all.GLES, "android_main.c")

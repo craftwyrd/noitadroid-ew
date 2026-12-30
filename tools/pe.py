@@ -28,6 +28,7 @@ MODULES = {
     # DLLs of mods (loaded when a mod asks for them, runtime/moddll.c), from 0x12000000 up.
     "nsew": ("mods/quant.ew/NoitaPatcher/noitapatcher/nsew/nsew_native.dll", 0x12000000),  # size 0x10000
     "np": ("mods/quant.ew/NoitaPatcher/noitapatcher.dll", 0x12100000),  # size 0x9a000
+    "ewext": ("mods/quant.ew/ewext.dll", 0x12200000),  # size 0x130000
 }
 
 
