@@ -94,6 +94,8 @@ class Program:
         if self.slot_mode not in ("on", "off", "check"):
             raise ValueError(f"MINA4MAC_SLOTS={self.slot_mode}")
         self._slot_plans = None
+        # build_all.py --hooks: function start -> index into HOOKED (runtime/rt.c), checked on entry; None for no checks.
+        self.hook_index = None
 
     @property
     def slot_plans(self):
@@ -211,7 +213,7 @@ class FnLifter:
             self.x_insns.add(self.cur.address)
         if mem.segment == x86.X86_REG_FS:
             e = f"c->fs_base+{e}"
-        elif mem.segment not in (0, x86.X86_REG_DS, x86.X86_REG_SS, x86.X86_REG_ES):
+        elif mem.segment not in (0, x86.X86_REG_DS, x86.X86_REG_SS, x86.X86_REG_ES, x86.X86_REG_CS):
             raise Unsupported("segment")
         return f"(uint32_t)({e})"
 
@@ -566,6 +568,12 @@ class FnLifter:
             self.emit(f"if (zf) wr64({a}, ((uint64_t)ecx << 32) | ebx); else {{ eax = (uint32_t)m_; edx = (uint32_t)(m_ >> 32); }} }}")
         elif m == "cpuid":
             self.emit("cpuid_fixed(eax, &eax, &ebx, &ecx, &edx);")
+        elif m == "stmxcsr":  # SSE control isn't modelled: the reset value (all exceptions masked, round to nearest)
+            self.wr(ops[0], "0x1f80u", 4)
+        elif m == "ldmxcsr":
+            pass
+        elif m == "xgetbv":  # cpuid_fixed reports no OSXSAVE, so correct code never gets here
+            self.emit("eax = 0; edx = 0;")
         elif m == "bswap":
             self.wr(ops[0], f"__builtin_bswap32({self.rd(ops[0])})")
         elif m in ("bsr", "bsf"):
@@ -1046,6 +1054,8 @@ class FnLifter:
             out.append(f"static void S_{self.start:08x}(CPU *restrict c) {{")
         else:
             out.append(f"void F_{self.start:08x}(CPU *restrict c) {{")
+        if self.p.hook_index is not None:  # before the registers are loaded: a detour gets the caller's CPU state
+            out.append(f"  if (__builtin_expect(HOOKED[{self.p.hook_index[self.start]}], 0) && rt_hooked(c, {self.start:#x}u)) return;")
         out.extend(self.prologue())
         if body[0] != self.start:
             out.append(f"  goto L_{self.start:08x};")

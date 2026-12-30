@@ -362,7 +362,11 @@ HOST_STDCALL(kernel32, VirtualProtect, 16) {
     ret_i32(c, 1);
 }
 
-HOST_STDCALL(kernel32, FlushInstructionCache, 12) { ret_i32(c, 1); }
+// (process, address, size): a mod DLL that hooks functions calls it when the code is written.
+HOST_STDCALL(kernel32, FlushInstructionCache, 12) {
+    rt_code_written(ARG(1), ARG(2));
+    ret_i32(c, 1);
+}
 
 // MultiByteToWideChar(codepage, flags, src, srclen, dst, dstlen): every code page is taken as UTF-8, as elsewhere
 // (the game converts paths it passes to CreateProcessW). srclen -1 includes the NUL. Returns the units

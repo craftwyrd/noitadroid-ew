@@ -41,7 +41,7 @@ import gen_sdl  # noqa: E402
 import target  # noqa: E402
 
 GEN = ROOT / "build/gen_all"
-LAUNCHER = ("main.c", "heap.c", "proc.c", "msvcr120.c", "msvcr120_stdio.c", "msvcr120_string.c", "kernel32.c", "kernel32_file.c", "undname.c", "msvcr120_concrt.c", "sync.c", "hle.c", "msvcr120_math.c", "shlwapi.c", "shell32.c", "steam_api.c", "wininet.c", "ws2_32.c", "user32.c", "fmod.c", "fmod_stub.c", "opengl32.c", "thread.c", "sdl2_stdlib.c", "joblog.c", "sched.c")  # runtime files only the launcher links
+LAUNCHER = ("main.c", "heap.c", "proc.c", "msvcr120.c", "msvcr120_stdio.c", "msvcr120_string.c", "kernel32.c", "kernel32_file.c", "undname.c", "msvcr120_concrt.c", "sync.c", "hle.c", "msvcr120_math.c", "shlwapi.c", "shell32.c", "steam_api.c", "wininet.c", "ws2_32.c", "user32.c", "fmod.c", "fmod_stub.c", "opengl32.c", "thread.c", "sdl2_stdlib.c", "joblog.c", "sched.c", "vcrt140.c")  # runtime files only the launcher links
 SDL = ("sdl2.c",)  # runtime files of the SDL2 bridge (launcher only; compiled with the host SDL2's flags)
 LUA = ("lua51.c",)  # the LuaJIT bridge (launcher only; compiled with LUA_CFLAGS, linked with LUAJIT_LIB)
 GLES = () if target.APPLE else ("gles.c",)  # GLES contexts for gl4es (launcher only; SDL's flags, target.gl_wrap_flags)
@@ -61,12 +61,13 @@ IC_SITES = ROOT / "tools/icache_sites.txt"
 _prog = None
 
 
-def _init(module, icprof, ic_targets, sync="live", summaries=None, slot_plans=None, slot_mode="on"):
+def _init(module, icprof, ic_targets, sync="live", summaries=None, slot_plans=None, slot_mode="on", hook_index=None):
     global _prog
     _prog = Program(module)
     _prog.ic_profile, _prog.ic_targets, _prog.sync_mode, _prog.slot_mode = icprof, ic_targets, sync, slot_mode
     _prog.summaries = summaries or {}
     _prog.slot_plans = slot_plans or {}
+    _prog.hook_index = hook_index
 
 
 def _facts_chunk(addrs):
@@ -191,6 +192,9 @@ def main():
                     help="inline-cache sites from tools/icache.py ('none' for plain guest_call everywhere)")
     ap.add_argument("--chunking", choices=("roundrobin", "contiguous"), default="roundrobin",
                     help="contiguous keeps neighbours (MSVC links a source file's functions together) in one chunk, so direct calls can inline")
+    ap.add_argument("--game-only", action="store_true", help="link only the launcher, not the test harness and the microbenchmark")
+    ap.add_argument("--hooks", choices=("on", "off"), default="on",
+                    help="check for a detour on entry to every function, so mod DLLs can hook them (runtime/rt.c)")
     ap.add_argument("--slots", choices=("on", "off", "check"), default=os.environ.get("MINA4MAC_SLOTS", "off"),
                     help="stack slots in C locals (tools/slots.py; needs --sync live or check): check verifies them at run "
                          "time (exit 13 on a wrong plan)")
@@ -217,6 +221,7 @@ def main():
     # branch calls guest_call_site, so the site profile is the same either way.
     ic = {} if args.ic == "none" or not ic_path.exists() else _load_ic(ic_path, set(starts))
     (GEN / "decls.h").write_text("\n".join(f"void F_{a:08x}(CPU *restrict c);" for a in starts))
+    hook_index = {a: i for i, a in enumerate(starts)} if args.hooks == "on" else None
     t0 = time.time()
     gen_sdl.generate()  # the bridges' HOST declarations give regsum the imports' stack pops
     gen_gl.generate()
@@ -235,7 +240,7 @@ def main():
             chunks = [(k, ms[k * len(ms) // CHUNKS:(k + 1) * len(ms) // CHUNKS]) for k in range(CHUNKS)]
         else:
             chunks = [(k, ms[k::CHUNKS]) for k in range(CHUNKS)]
-        with mp.Pool(os.cpu_count(), initializer=_init, initargs=(m, args.icprof, ic, args.sync, *sums[m], args.slots)) as pool:
+        with mp.Pool(os.cpu_count(), initializer=_init, initargs=(m, args.icprof, ic, args.sync, *sums[m], args.slots, hook_index)) as pool:
             for f, st in pool.map(_lift_chunk, chunks):
                 failed += f
                 sync = [x + y for x, y in zip(sync, st)]
@@ -243,7 +248,8 @@ def main():
     t1 = time.time()
     table = ['#include "rt.h"', '#include "decls.h"',
              "const FnEntry FN_TABLE[] = {" + ",".join(f"{{{a:#x}u,F_{a:08x}}}" for a in starts) + "};",
-             f"const int FN_COUNT = {len(starts)};"]
+             f"const int FN_COUNT = {len(starts)};", f"uint8_t HOOKED[{len(starts)}];",
+             f"const int HOOKS_BUILT = {int(args.hooks == 'on')};"]
     ic_fns = sorted({t for ts in ic.values() for t in ts})  # rt_hook warns about these: cached sites bypass hooks
     table += ["const uint32_t IC_TARGETS[] = {" + ",".join([f"{t:#x}u" for t in ic_fns] + ["0"]) + "};",
               f"const int IC_TARGET_COUNT = {len(ic_fns)};"]
@@ -265,8 +271,11 @@ def main():
     if args.order:  # the hot functions of the launcher; harness and bench just get the same layout
         link += target.order_file(PGO_ORDER)
     libs = target.sys_libs()
-    subprocess.run([*link, *common, str(GEN / "harness.o"), *libs, "-o", str(exe)], check=True)
-    subprocess.run([*link, *common, str(GEN / "bench.o"), *libs, "-o", str(ROOT / "build/bench")], check=True)
+    if args.game_only:
+        exe = ROOT / "build/mina4mac"
+    else:
+        subprocess.run([*link, *common, str(GEN / "harness.o"), *libs, "-o", str(exe)], check=True)
+        subprocess.run([*link, *common, str(GEN / "bench.o"), *libs, "-o", str(ROOT / "build/bench")], check=True)
     subprocess.run([*link, *common, *(str(GEN / (Path(n).stem + ".o")) for n in launcher),
                     str(LUAJIT_LIB), *_sdl_config("--libs"), *target.gl_libs(), *target.gl_wrap_flags(), *libs,
                     "-o", str(ROOT / "build/mina4mac")],

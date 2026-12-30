@@ -123,6 +123,100 @@ GuestFn rt_hook(uint32_t a, GuestFn fn) {
     return old;
 }
 
+enum { MAX_MODULES = 64 };
+static struct { const char *dll; uint32_t base; } MODULES[MAX_MODULES];
+static int NMODULES;
+
+// Function hooks as mod DLLs make them (MinHook): a 5-byte jmp to the detour written over the function's start, and a
+// trampoline (the overwritten instructions, then a jmp to the rest) to call the original. The code is recompiled, so
+// neither runs as such: rt_code_written, called when a DLL is done writing code, finds the jmps and marks the
+// functions, which check on entry (cpu.h rt_hooked); a call to a trampoline runs the recompiled original.
+__attribute__((weak)) uint8_t HOOKED[1];  // table.c's (build_all.py --hooks); test programs have none
+__attribute__((weak)) const int HOOKS_BUILT;
+enum { MAX_HOOKS = 1 << 14, JMP_REL32 = 0xe9, JMP_LEN = 5, MAX_PATCH = 24, MAX_TRAMPOLINE = 64 };
+typedef struct { uint32_t addr, detour; uint8_t orig[JMP_LEN]; } Hook;  // detour 0: disabled
+static Hook HOOKS[MAX_HOOKS];  // open addressing by addr; entries stay
+static pthread_mutex_t HOOKS_LOCK = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t *PRISTINE[MAX_MODULES];  // the modules' images before any mod DLL could change them
+static __thread uint32_t hook_bypass;
+__thread uint32_t rt_hook_addr;
+
+static Hook *hook_slot(uint32_t a) {  // a's entry, or the free one it would take
+    uint32_t h = (a * 0x9E3779B1u) >> 18;
+    for (;; h = (h + 1) & (MAX_HOOKS - 1)) {
+        uint32_t k = __atomic_load_n(&HOOKS[h].addr, __ATOMIC_ACQUIRE);
+        if (k == a || !k) return &HOOKS[h];
+    }
+}
+
+void rt_snapshot_code(void) {
+    for (int m = 0; m < NMODULES; m++) {
+        if (PRISTINE[m]) continue;
+        uint32_t b = MODULES[m].base, size = rd32(b + rd32(b + 0x3c) + 24 + 56);  // SizeOfImage
+        if (!(PRISTINE[m] = malloc(size))) { perror("malloc"); exit(2); }
+        memcpy(PRISTINE[m], P(b), size);
+    }
+}
+
+static const uint8_t *pristine(uint32_t a) {
+    static const uint8_t THUNK[MAX_PATCH];  // thunks hold no code
+    if (a >= THUNK_BASE) return THUNK;
+    for (int m = 0; m < NMODULES; m++) {
+        uint32_t b = MODULES[m].base;
+        if (PRISTINE[m] && a >= b && a - b < rd32(b + rd32(b + 0x3c) + 24 + 56)) return PRISTINE[m] + (a - b);
+    }
+    return NULL;
+}
+
+static void check_function(uint32_t a, int i) {  // i: FN_TABLE index, or -1 for a thunk
+    const uint8_t *was = pristine(a);
+    if (!was) return;
+    int jmp = rd8(a) == JMP_REL32 && memcmp(was, P(a), JMP_LEN);
+    pthread_mutex_lock(&HOOKS_LOCK);
+    Hook *h = hook_slot(a);
+    if (jmp || h->addr) {
+        static int n;
+        if (!h->addr && ++n > MAX_HOOKS / 2) { fprintf(stderr, "too many hooks\n"); exit(2); }
+        if (jmp && i >= 0 && !HOOKS_BUILT) { fprintf(stderr, "hook at %#x: this build has none (build_all.py --hooks)\n", a); exit(2); }
+        __atomic_store_n(&h->detour, jmp ? a + JMP_LEN + rd32(a + 1) : 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&h->addr, a, __ATOMIC_RELEASE);
+        if (i >= 0) __atomic_store_n(&HOOKED[i], jmp, __ATOMIC_RELEASE);
+        if (rt_trace) fprintf(stderr, "[mina4mac] hook %#x -> %#x\n", a, h->detour);
+    }
+    pthread_mutex_unlock(&HOOKS_LOCK);
+}
+
+void rt_code_written(uint32_t addr, uint32_t size) {
+    if (addr >= THUNK_BASE) {
+        check_function(addr - (addr - THUNK_BASE) % THUNK_STRIDE, -1);
+        return;
+    }
+    if (!pristine(addr)) return;
+    for (int i = lower_bound(addr); i < FN_COUNT && FN_TABLE[i].addr - addr < size; i++) check_function(FN_TABLE[i].addr, i);
+}
+
+int rt_hooked(CPU *c, uint32_t a) {
+    if (hook_bypass == a) { hook_bypass = 0; return 0; }
+    uint32_t d = __atomic_load_n(&hook_slot(a)->detour, __ATOMIC_ACQUIRE);
+    if (!d) return 0;
+    rt_hook_addr = a;
+    guest_call(c, d);
+    return 1;
+}
+
+// The function `t` is a trampoline of: its jmp back lands in the function, after as many bytes as were copied.
+static uint32_t trampoline_of(uint32_t t) {
+    for (uint32_t n = JMP_LEN; n < MAX_TRAMPOLINE; n++) {
+        if (rd8(t + n) != JMP_REL32) continue;
+        uint32_t a = t + n + JMP_LEN + rd32(t + n + 1) - n;
+        if (a && hook_slot(a)->addr == a) return a;
+        // A hook made but not enabled yet, or relocated instructions of another length: any function just before it.
+        for (uint32_t k = JMP_LEN; k < MAX_PATCH; k++)
+            if (rt_lookup(a + n - k) && pristine(a + n - k)) return a + n - k;
+    }
+    return 0;
+}
+
 // Import thunks. Thunks are created while binding (single-threaded startup); a host implementation is
 // looked up in the registry on a thunk's first call and cached.
 enum { MAX_THUNKS = 1 << 16, MAX_HOST_FNS = 1 << 12 };
@@ -132,9 +226,19 @@ static int NTHUNKS;
 static HostFn HOST_FNS[MAX_HOST_FNS];
 static int NHOST_FNS;
 
+// Windows' API set names stand for the DLL that implements them.
+static const char *real_dll(const char *dll) {
+    if (!strncasecmp(dll, "api-ms-win-crt-", 15)) return "ucrtbase.dll";
+    if (!strncasecmp(dll, "api-ms-win-core-", 16)) return "kernel32.dll";
+    return dll;
+}
+
 static GuestFn find_host_fn(const char *dll, const char *name) {
     for (int i = 0; i < NHOST_FNS; i++)
         if (!strcasecmp(HOST_FNS[i].dll, dll) && !strcmp(HOST_FNS[i].name, name)) return HOST_FNS[i].fn;
+    // The C runtimes mod DLLs use share the game's: plain C functions (memcpy, malloc, ...) behave the same in all.
+    if (!strcasecmp(dll, "ucrtbase.dll") || !strcasecmp(dll, "vcruntime140.dll") || !strcasecmp(dll, "msvcrt.dll"))
+        return find_host_fn("msvcr120.dll", name);
     return NULL;
 }
 
@@ -150,6 +254,7 @@ void rt_register_import(const char *dll, const char *name, GuestFn fn) {
 static pthread_mutex_t THUNKS_LOCK = PTHREAD_MUTEX_INITIALIZER;
 
 uint32_t rt_thunk(const char *dll, const char *name) {
+    dll = real_dll(dll);
     pthread_mutex_lock(&THUNKS_LOCK);
     int i = 0;
     while (i < NTHUNKS && !(strcasecmp(THUNKS[i].dll, dll) == 0 && strcmp(THUNKS[i].name, name) == 0)) i++;
@@ -161,10 +266,6 @@ uint32_t rt_thunk(const char *dll, const char *name) {
     pthread_mutex_unlock(&THUNKS_LOCK);
     return THUNK_BASE + THUNK_STRIDE * i;
 }
-
-enum { MAX_MODULES = 16 };
-static struct { const char *dll; uint32_t base; } MODULES[MAX_MODULES];
-static int NMODULES;
 
 void rt_register_module(const char *dll, uint32_t base) {
     if (NMODULES == MAX_MODULES) { fprintf(stderr, "too many modules\n"); exit(2); }
@@ -261,11 +362,18 @@ static void trace_call(CPU *c, HostFn *t, GuestFn f) {
 
 static __attribute__((noinline)) void call_thunk(CPU *c, uint32_t target) {
     uint32_t i = (target - THUNK_BASE) / THUNK_STRIDE;
+    uint32_t of = target < THUNK_BASE ? trampoline_of(target) : 0;
+    if (of) {  // the original of a hooked function
+        hook_bypass = of;
+        guest_call(c, of);
+        return;
+    }
     if (target < THUNK_BASE || (target - THUNK_BASE) % THUNK_STRIDE || i >= (uint32_t)__atomic_load_n(&NTHUNKS, __ATOMIC_ACQUIRE)) {
         fprintf(stderr, "no function at %#x\n", target);
         exit(5);
     }
     HostFn *t = &THUNKS[i];
+    if (__builtin_expect(rd8(target) == JMP_REL32, 0) && rt_hooked(c, target)) return;
     if (COUNT_PATH) __atomic_fetch_add(&CALLS[i], 1, __ATOMIC_RELAXED);
     GuestFn f = __atomic_load_n(&t->fn, __ATOMIC_ACQUIRE);
     if (!f) {

@@ -178,6 +178,10 @@ void guest_call(CPU *c, uint32_t target);   // indirect call dispatch, including
 // Runs `body`, a lifted function that calls _setjmp3 (tools/lift.py: is_setjmp_call). A longjmp back into it makes it
 // return 0 to its caller, which is all the game does there (runtime/msvcr120.c).
 void rt_setjmp_call(CPU *c, void (*body)(CPU *restrict));
+// Function hooks (rt.c): HOOKED[i] is set while function i (its index in FN_TABLE) has a detour. rt_hooked runs the
+// detour of the function at `addr` and returns 1, or 0 if the function itself must run (called through a trampoline).
+extern uint8_t HOOKED[];
+int rt_hooked(CPU *c, uint32_t addr);
 void guest_call_site(CPU *c, uint32_t target, uint32_t site);  // guest_call, counted per site (--icprof builds)
 void sync_count(uint32_t reload, uint32_t n);
 void sync_fail(uint32_t site, const char *reg, uint32_t actual, uint32_t expected);  // --sync check: a callee summary was wrong  // --icprof builds: a register sync of n stores (reload 0) or reloads

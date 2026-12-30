@@ -28,6 +28,13 @@ GuestFn rt_lookup(uint32_t addr);
 // (joblog.c): call it before other threads start.
 GuestFn rt_hook(uint32_t addr, GuestFn fn);
 
+// Hooks by mod DLLs (see rt.c). rt_snapshot_code: remember the mapped modules' code, before a DLL that could change it
+// runs. rt_code_written: a DLL is done writing [addr, addr + size). rt_hook_addr: the function whose detour this
+// thread entered last.
+void rt_snapshot_code(void);
+void rt_code_written(uint32_t addr, uint32_t size);
+extern __thread uint32_t rt_hook_addr;
+
 // Indirect-call site profile: count guest_call_site calls per (site, target) and write them to `path` at exit
 // (or at rt_icprof_write). Only a --icprof build calls guest_call_site.
 void rt_icprof(const char *path);

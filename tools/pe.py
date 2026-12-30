@@ -25,6 +25,8 @@ MODULES = {
     "fmod": ("fmod.dll", 0x18300000),          # size 0x1bc000
     "fmodstudio": ("fmodstudio.dll", 0x18500000),  # size 0x114000
     "SDL2": ("SDL2.dll", 0x19100000),          # size 0xfd000
+    # DLLs of mods (loaded when a mod asks for them, runtime/moddll.c), from 0x12000000 up.
+    "nsew": ("mods/quant.ew/NoitaPatcher/noitapatcher/nsew/nsew_native.dll", 0x12000000),  # size 0x10000
 }
 
 
