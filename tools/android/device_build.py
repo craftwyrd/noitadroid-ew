@@ -264,6 +264,7 @@ def main():
         table += ["const uint32_t IC_TARGETS[] = {" + ",".join([f"{t:#x}u" for t in ic_fns] + ["0"]) + "};",
                   f"const int IC_TARGET_COUNT = {len(ic_fns)};"]
         write_if_changed(build_all.GEN / "table.c", "\n".join(table))
+        write_if_changed(build_all.GEN / "modules.txt", "\n".join(MODULES))  # build_game.sources reads it
         PROGRESS.finish()
 
         stage = "compile"

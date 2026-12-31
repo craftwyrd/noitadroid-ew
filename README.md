@@ -1,12 +1,16 @@
-# noitadroid for Steam (PortHub's fork)
+# noitadroid-ew
 
-**Noita on Android, natively, from your Steam copy.** This is a fork of
+**Noita on Android, natively, from your Steam copy, with support for mods' DLLs and Noita Entangled Worlds.** This is
+a fork of [PepePondo/noitadroid](https://github.com/PepePondo/noitadroid), itself a fork of
 [zhouwuqi/noitadroid](https://github.com/zhouwuqi/noitadroid), the native Android port of Noita, by zhouwuqi. The
 original is for GOG's version; this fork is for **Steam's**. If you own Noita on GOG, use the original. Please report
 problems with this fork here, not there.
 
 The Windows game is statically recompiled to ARM64, with no emulator and no Wine or Proton. noitadroid is built on
 [mina4mac](https://github.com/paulstraw/mina4mac), which does the same for Apple Silicon Macs.
+
+> **The released APK has no online play and no mods with DLLs yet**, only single player and Lua mods. Those need a
+> build with the game inside, made on a PC from your own game (see "Building from source"), which can't be shared.
 
 What this fork changes:
 - It builds Steam's `noita.exe` (build 17130612, Jan 25 2025) instead of GOG's: [docs/STEAM.md](docs/STEAM.md).
@@ -43,7 +47,7 @@ You need:
   Without it, the game runs silently.
 
 Then:
-1. **Install the APK** from [Releases](https://github.com/PepePondo/noitadroid/releases/latest).
+1. **Install the APK** from [Releases](https://github.com/craftwyrd/noitadroid-ew/releases/latest).
 2. **Copy the game to the device.** On the PC, in Steam: right-click Noita, Manage, Browse local files. Copy
    everything in that folder into `Internal storage/noitadroid-steam/Noita`. You can also put it anywhere else and
    choose its `noita.exe` in the app.
@@ -60,7 +64,7 @@ Then:
 
 An update of the app may ask to build the game's code again, when the code it needs has changed.
 
-The APKs are signed with the key all of PortHub's forks share.
+The APKs are signed with this repository's own key, so they don't update PortHub's: uninstall that one first.
 
 ## How it works
 
@@ -77,17 +81,19 @@ The APKs are signed with the key all of PortHub's forks share.
 ## Playing
 
 - **Controls.** A gamepad works as in the PC game, and touching the screen acts as the mouse.
-- **Touch controls.** With no gamepad connected, on-screen controls appear while you play: the left stick moves (up flies),
+- **The launcher.** The app opens on it: turn mods on, order, import (zip) or delete them, choose single player or
+  online (Noita Entangled Worlds, through its proxy on a PC), set up the touch controls, then **Start game**.
+- **Touch controls.** On-screen controls appear while you play: the left stick moves (up flies),
   the right stick aims and, pushed past its inner ring, fires. There are buttons for kick, throw, interact, inventory,
-  previous and next item, and pause. In the menus and on the game over screen they go away, and while the inventory is
+  previous and next item, pause, and the in-game menu; tapping an item slot selects it. In the menus and on the game over screen they go away, and while the inventory is
   open only its button stays. Touching anywhere else is still the mouse: click menus, drag items, or hold to fire at a spot.
-- **The in-game menu.** Swipe right from the middle of the screen's left edge. Gesture navigation's back swipe
+- **The in-game menu.** Tap the touch controls' menu button, or swipe right from the middle of the screen's left edge. Gesture navigation's back swipe
   keeps the rest of that edge. The game pauses while the menu is open. The menu has:
   - **Saves.** Export to a zip laid out like the Windows game's `Nolla_Games_Noita` folder. Import from such a zip,
     from Android or Windows; the current save is kept as `save00.backup-<date>`, and the game restarts.
   - **Gamepad buttons.** Swap buttons (say A and B) for the game. The game's own settings can also rebind its
     actions.
-  - **Touch controls.** Auto, on or off (on a handheld with a built-in gamepad, turn them on here). Their size and
+  - **Touch controls.** On (the default), auto (hidden while a gamepad is connected) or off. Their size and
     opacity, which ones show, and **Edit layout**: drag them about over the paused game, and size or hide each one.
   - **Performance.** Which CPU cores the game's threads run on. By default the game's main thread has the fastest
     core, and one more simulation thread uses it while the main thread waits: on the Pocket S, about 20–30% faster
@@ -165,8 +171,8 @@ sudo apt install git clang lld cmake ninja-build make openjdk-17-jdk libsdl2-dev
 curl -LsSf https://astral.sh/uv/install.sh | sh        # uv runs the build scripts
 sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865"
 
-git clone --recursive https://github.com/PepePondo/noitadroid
-cd noitadroid
+git clone --recursive https://github.com/craftwyrd/noitadroid-ew
+cd noitadroid-ew
 mkdir -p .local-deps
 ln -s "$ANDROID_HOME/ndk/29.0.14206865" .local-deps/ndk
 echo "sdk.dir=$ANDROID_HOME" > android/local.properties

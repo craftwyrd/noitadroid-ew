@@ -9,7 +9,8 @@ fork 关系：`zhouwuqi/noitadroid`（GOG 版）→ `PepePondo/noitadroid`（Ste
 ## 规则
 
 - `noita.exe` 等游戏文件、由它们生成的 C 代码和 APK 都含游戏代码：不提交、不上传、不分发。它们都在被忽略的 `build/`、`.local-deps/` 里。
-- 不推送到 `porthub`、`upstream`。用户会另建新仓库，给出地址并要求后才推送。
+- 只推送到 `origin`（<https://github.com/craftwyrd/noitadroid-ew>，默认分支 `mod-dlls`），用户要求时才推。不推送到 `porthub`、`upstream`。
+- 发版：推 `vX.Y.Z` 标签，`.github/workflows/release.yml` 自动构建并发布。只发不含游戏代码的公开版，带联机的 APK 含游戏代码，不能放进流水线或 Releases。
 - 联机 mod 和代理的源码在另一个仓库 `D:\Cage\save\noita_entangled_worlds`，有自己的 CLAUDE.md。
 
 ## 原理
@@ -33,7 +34,7 @@ fork 关系：`zhouwuqi/noitadroid`（GOG 版）→ `PepePondo/noitadroid`（Ste
 | `D:\Cage\save\noitadroid` | 正式源码，git 在 Windows 上操作 |
 | WSL Ubuntu `~/noitadroid-dll` | 构建树，所有构建和测试在这里跑。它的 git 停在旧提交，不要在里面提交 |
 | WSL Ubuntu `~/noitadroid` | 未改动的基线，用来判断问题是否本来就有。`.local-deps`（SDK、NDK、JDK、Gradle、游戏副本）在这里，构建树用链接共享，不要删 |
-| `~/noitadroid/.local-deps/noita-steam` | 游戏副本，其中 `mods/quant.ew` 是 2.2.1 |
+| `~/noitadroid/.local-deps/noita-steam` | 游戏副本，其中 `mods/quant.ew` 是 2.2.2 |
 
 改完源码后同步到构建树（在 WSL 里）：
 
@@ -62,6 +63,7 @@ uv run tools/relink.py noita msvcp120 nsew np ewext
 
 # 安卓版：复用上面生成的 C 代码，约 8 分钟
 export JAVA_HOME=$(realpath .local-deps/jdk)
+uv run tools/android/build_proxy.py --ew /mnt/d/Cage/save/noita_entangled_worlds   # 联机代理，联机仓库或 overlay 改了才需要
 uv run tools/android/build_game.py --no-apk
 (cd android && ../.local-deps/gradle-9.6.1/bin/gradle -q assembleDebug)
 # 产物 android/app/build/outputs/apk/debug/app-debug.apk，复制到 D 盘的 build/android/noitadroid.apk
@@ -73,6 +75,8 @@ bash tools/ewtest.sh       # 用完整的 quant.ew 连接正在运行的 noita_p
 
 - `build_all.py` 改动了分析或转换逻辑时，去掉 `--reuse noita`。`msvcp120` 不能 `--reuse`，因为函数编号会变。
 - 代理在 Windows 上时，WSL 里要同时运行 `python3 tools/ewtest/relay.py <端口> <Windows 的 python.exe>`。
+- 测手机代理库：`build_proxy.py --host` 编译出 PC 上的测试程序 `join`，经 `tools/ewtest/relay_udp.py` 加入 Windows 代理开的房间。安卓模拟器里直接用 `10.0.2.2` 访问本机。
+- 所有玩家的代理版本必须相同，手机代理的版本取自联机仓库的 `noita_proxy/Cargo.toml`。Rust 装在 `.local-deps/rust`。
 - 玩家外观文件由代理写进它那份 mod 的 `files/system/player/tmp`。代理和游戏不共用 mod 目录时要复制过去，否则角色不显示。
 - `tools/dlltest.py` 把 `nsew_native.dll` 与 Windows 上的真实输出对照。它会覆盖 `build/gen_all`，要在单独的树里跑（现有 `~/noitadroid-dlltest`）。
 - `tools/check.sh` 是全套检查。`undnametest`（路径写死为 macOS）和 `gltest` 在 Linux 上本来就失败，不是回归。

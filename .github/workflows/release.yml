@@ -1,0 +1,156 @@
+# Builds the public APK and publishes it as a release when a version tag is pushed (v0.4.0, say).
+# - The APK has no game code, no FMOD and no mod DLLs: the app builds the game on the device from the user's own copy.
+#   The build with online play in it contains recompiled game code, so it's never built or published here.
+# - Publishing needs two repository secrets, the key every version is signed with (else installed apps can't be updated):
+#   SIGNING_KEYSTORE_BASE64 and SIGNING_KEYSTORE_PASSWORD (alias: noitadroid).
+# - The toolchain the app carries takes hours to build (LLVM), so it's kept as a prerelease named after its sources'
+#   hash. Actions' cache would drop it after a week, and doesn't share it between tags.
+# - A push that changes this workflow or the toolchain runs it too, without publishing the app: the toolchain is ready
+#   before the next tag.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+    branches: [mod-dlls]
+    paths:
+      - .github/workflows/release.yml
+      - tools/android/build_toolchain.py
+      - tools/android/toolchain/**
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NDK_VERSION: 29.0.14206865
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  toolchain:
+    name: Toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+    steps:
+      - name: Check the version and the signing key
+        if: github.ref_type == 'tag'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]{1,2}\.[0-9]{1,2}$ ]] || { echo "::error::The tag must look like v0.4.0"; exit 1; }
+          [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] || { echo "::error::Set the two SIGNING_KEYSTORE secrets first"; exit 1; }
+
+      - uses: actions/checkout@v4
+
+      - name: Look for a built toolchain
+        id: find
+        run: |
+          hash=$({ git ls-files -s tools/android/build_toolchain.py tools/android/toolchain
+                   grep '^ANDROID_API' tools/target.py; echo "$NDK_VERSION"; } | sha256sum | cut -c1-16)
+          tag="toolchain-$hash"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx toolchain.tar.zst; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        if: steps.find.outputs.found != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q && sudo apt-get install -qy clang lld cmake ninja-build
+          { yes 2> /dev/null || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
+          mkdir -p .local-deps && ln -s "$ANDROID_HOME/ndk/$NDK_VERSION" .local-deps/ndk
+          python3 tools/android/build_toolchain.py ld sysroot python capstone pefile d8 llvm
+
+      - name: Keep it
+        if: steps.find.outputs.found != 'true'
+        env:
+          TAG: ${{ steps.find.outputs.tag }}
+        run: |
+          tar -C .local-deps --zstd -cf toolchain.tar.zst toolchain
+          gh release create "$TAG" toolchain.tar.zst --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "$TAG" --notes "Build dependency of the release workflow (LLVM, Python, NDK sysroot). Not the app; don't delete it, or the next release takes hours."
+
+  build:
+    name: Build and release
+    needs: toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Dependencies
+        env:
+          TAG: ${{ needs.toolchain.outputs.tag }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy clang lld cmake ninja-build make libsdl2-dev libgles-dev libegl-dev
+          { yes 2> /dev/null || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
+          mkdir -p .local-deps
+          gh release download "$TAG" -p toolchain.tar.zst
+          tar -C .local-deps --zstd -xf toolchain.tar.zst
+          ln -s "$ANDROID_HOME/ndk/$NDK_VERSION" .local-deps/ndk
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          pipx install uv
+          tools/android/deps.sh
+
+      - name: Build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+        run: |
+          version=0.0.0
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+            trap 'rm -rf .local-deps/keys' EXIT
+            mkdir -p .local-deps/keys
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > .local-deps/keys/release.jks
+            pw="$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')"
+            printf 'storeFile=release.jks\npassword=%s\nalias=noitadroid\n' "$pw" > .local-deps/keys/release.properties
+          fi
+          IFS=. read -r major minor patch <<< "$version"
+          code=$((10#$major * 10000 + 10#$minor * 100 + 10#$patch))
+          uv run tools/android/build_app.py --no-apk
+          (cd android && ./gradlew -q -Pnoitadroid.public -Pnoitadroid.versionCode=$((code > 0 ? code : 1)) \
+            -Pnoitadroid.versionName="$version" assembleRelease)
+          cp android/app/build/outputs/apk/release/app-release.apk "noitadroid-ew-$version.apk"
+
+      - name: Check the APK
+        run: |
+          apk=$(ls noitadroid-ew-*.apk)
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | grep SHA-256
+          unzip -l "$apk" > files.txt
+          grep -q 'lib/arm64-v8a/libnd_llvm.so' files.txt && grep -q 'assets/kit.zip' files.txt
+          unzip -p "$apk" assets/kit.zip > kit.zip && unzip -l kit.zip >> files.txt
+          if grep -iE 'libmain\.so|libfmod|noita\.exe|data\.wak|\.dll$|chunk[0-9]+\.c' files.txt; then
+            echo "::error::Game, mod or FMOD files in the APK"; exit 1
+          fi
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        run: |
+          cat > notes.md <<'EOF'
+          在安卓上原生运行 Steam 版 Noita（build 17130612）。需要自备正版游戏：APK 不含游戏文件，App 会在手机上用你自己的游戏构建一次，约 20 分钟。
+
+          - 要求：arm64、Android 11 以上，建议 8 GB 以上内存。
+          - 声音：需要自行下载 Android 版 FMOD Engine 2.01.23 并在 App 里导入。
+          - **这个版本不支持联机（Entangled Worlds）和带 DLL 的 mod**，只支持单机和纯 Lua mod。
+
+          EOF
+          gh release create "$GITHUB_REF_NAME" noitadroid-ew-*.apk --verify-tag --latest \
+            --title "noitadroid-ew $GITHUB_REF_NAME" --notes-file notes.md

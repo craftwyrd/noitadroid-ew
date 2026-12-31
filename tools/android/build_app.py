@@ -102,7 +102,9 @@ def main():
                    {str(p.relative_to(data)): p.read_bytes() for p in data.rglob("*") if p.is_file()})
 
     props = {f"{name}.sha256": want for name, want in device_build.EXPECTED.items()}
-    props.update({"data.wak.size": DATA_WAK_SIZE, "native": "device", "native.abi": device_build.NATIVE_ABI, "kit.version": kit,
+    props.update({"data.wak.size": DATA_WAK_SIZE, "native": "device", "native.abi": device_build.NATIVE_ABI,
+                  "mod.dlls": "",  # none are recompiled on the device: the launcher then refuses mods with DLLs
+                  "kit.version": kit,
                   "toolchain.version": tc})
     (ASSETS / "noitadroid.properties").write_text("".join(f"{k}={v}\n" for k, v in props.items()))
     size = lambda p: f"{p.stat().st_size / 1e6:.1f} MB"  # noqa: E731
