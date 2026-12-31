@@ -96,6 +96,7 @@ final class Proxy implements ServiceConnection {
     void unbind() {
         if (!bound) return;
         bound = false;
+        joining = false;  // by the next answer the service has got it, and the room may have ended meanwhile
         service = null;
         prepared = null;
         handler.removeCallbacksAndMessages(null);

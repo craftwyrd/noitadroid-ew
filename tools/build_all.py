@@ -141,6 +141,26 @@ def _lift_chunk(args):
     return failed, partial, stats
 
 
+def table_c(modules, starts, ic, hooks):
+    """build/gen_all/table.c: the recompiled functions, and the mod DLLs among the modules (also
+    tools/android/device_build.py's)."""
+    table = ['#include "rt.h"', '#include "decls.h"',
+             "const FnEntry FN_TABLE[] = {" + ",".join(f"{{{a:#x}u,F_{a:08x}}}" for a in starts) + "};",
+             f"const int FN_COUNT = {len(starts)};", f"uint8_t HOOKED[{len(starts)}];",
+             f"const int HOOKS_BUILT = {int(hooks)};"]
+    ic_fns = sorted({t for ts in ic.values() for t in ts})  # rt_hook warns about these: cached sites bypass hooks
+    table += ["const uint32_t IC_TARGETS[] = {" + ",".join([f"{t:#x}u" for t in ic_fns] + ["0"]) + "};",
+              f"const int IC_TARGET_COUNT = {len(ic_fns)};"]
+    dlls = []
+    for m in modules:  # runtime/moddll.h
+        if MODULES[m][0].startswith("mods/"):
+            img = load(m)
+            opt = img.pe.OPTIONAL_HEADER
+            dlls.append(f'{{"{Path(MODULES[m][0]).name}", {img.base:#x}u, {img.entry:#x}u, {opt.SizeOfImage:#x}u, {img.pe.FILE_HEADER.TimeDateStamp:#x}u}}')
+    table += ['#include "moddll.h"', "const ModDll MOD_DLLS[] = {" + ",".join(dlls + ["{0}"]) + "};", f"const int MOD_DLL_COUNT = {len(dlls)};"]
+    return "\n".join(table)
+
+
 def build_luajit():
     """Build the static LuaJIT 2.1 for the target (JIT enabled) from the submodule; make is incremental."""
     if not (LUAJIT_SRC / "src/lua.h").exists():
@@ -266,21 +286,7 @@ def main():
                 sync = [x + y for x, y in zip(sync, st)]
         chunk_srcs += sorted(mgen.glob("chunk*.c"))
     t1 = time.time()
-    table = ['#include "rt.h"', '#include "decls.h"',
-             "const FnEntry FN_TABLE[] = {" + ",".join(f"{{{a:#x}u,F_{a:08x}}}" for a in starts) + "};",
-             f"const int FN_COUNT = {len(starts)};", f"uint8_t HOOKED[{len(starts)}];",
-             f"const int HOOKS_BUILT = {int(args.hooks == 'on')};"]
-    ic_fns = sorted({t for ts in ic.values() for t in ts})  # rt_hook warns about these: cached sites bypass hooks
-    table += ["const uint32_t IC_TARGETS[] = {" + ",".join([f"{t:#x}u" for t in ic_fns] + ["0"]) + "};",
-              f"const int IC_TARGET_COUNT = {len(ic_fns)};"]
-    dlls = []
-    for m in modules:  # runtime/moddll.h
-        if MODULES[m][0].startswith("mods/"):
-            img = load(m)
-            opt = img.pe.OPTIONAL_HEADER
-            dlls.append(f'{{"{Path(MODULES[m][0]).name}", {img.base:#x}u, {img.entry:#x}u, {opt.SizeOfImage:#x}u, {img.pe.FILE_HEADER.TimeDateStamp:#x}u}}')
-    table += ['#include "moddll.h"', "const ModDll MOD_DLLS[] = {" + ",".join(dlls + ["{0}"]) + "};", f"const int MOD_DLL_COUNT = {len(dlls)};"]
-    (GEN / "table.c").write_text("\n".join(table))
+    (GEN / "table.c").write_text(table_c(modules, starts, ic, args.hooks == "on"))
     (GEN / "modules.txt").write_text("\n".join(modules))  # for tools/android/build_game.py
     build_luajit()
     launcher = [*LAUNCHER, *SDL, *LUA, *GLES, "sdl2_gen.c", "gl_gen.c"]

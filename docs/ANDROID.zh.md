@@ -190,8 +190,10 @@ FMOD：运行 `tools/android/setup_fmod.sh`。它会先在 `~/Downloads` 和 `.l
    - assets：clang 的头文件、NDK 的 sysroot（API 29）、精简过的 Python 标准库、capstone 的 Python 绑定、pefile，以及转成 dex 的 D8。
 2. **设备上的构建流程**（已完成）：
    - `tools/android/device_build.py` 在手机上运行：检查版本 → discover → 生成 SDL/GL 桥接 → regsum → 按块翻译 → 编译 → 链接。每一步都保留做完的部分，中断后再运行就从中断处继续。进度以 `ND-PROGRESS`、`ND-DONE`、`ND-ERROR` 行输出给 App。
+   - 联机：游戏目录里有版本相符的 `quant.ew` 时，`BuildService` 加 `--online`，把 mod 的 3 个 DLL 一起转换，并给每个函数加钩子检查（不用 PGO）；否则构建更快的单机版。`libmain.json` 的 `ew` 记录带的是哪一版，没有时「联机」页提示重新构建（`NativeBuild.hasOnline`）。
+   - 联机 mod 出新版时：先在电脑上按 Linux 版流程测过，再改 `device_build.py` 的 `EW_VERSION` 和 `MOD_DLLS`（DLL 的 sha256，以及 `build_game.py` 写进 `noitadroid.properties` 的 `mod.dlls` 标识）。APK 里的代理必须是同一版，`build_app.py` 会检查。
    - `tools/target.py` 在设置了 `NOITADROID_TOOLCHAIN` 时改用 App 自带的工具链。
-   - `tools/android/build_app.py` 打包公开版 APK（`build/android-app/noitadroid.apk`，Gradle 加 `-Pnoitadroid.public`），里面只有 SDL2、工具链、`kit.zip`（构建用的工具、运行时、头文件、预编译的 LuaJIT 和 gl4es）和 `toolchain.zip`，不含游戏代码和 FMOD。
+   - `tools/android/build_app.py` 打包公开版 APK（`build/android-app/noitadroid.apk`，Gradle 加 `-Pnoitadroid.public`），里面只有 SDL2、工具链、联机代理（先运行 `build_proxy.py`）、`kit.zip`（构建用的工具、运行时、头文件、预编译的 LuaJIT 和 gl4es）和 `toolchain.zip`，不含游戏代码和 FMOD。
    - App 端：`BuildService`（前台服务和唤醒锁，通知里显示进度）、`NativeBuild`（路径、解压、库是否可用、进度状态）。`GameCheck` 会在「下载」、存储根目录和存储卡里自动找 GOG 安装包；首屏可以「从安装包安装」（解包加构建）或「在本机构建」。
    - 2026-11-03 在 Pocket S 上从零实测：卸载旧 App，只把安装包放在「下载」里。整个过程约 13.5 分钟：解包不到 1 分钟，构建 785 秒。之后游戏能进，没有 FMOD 时没有声音。
 3. **界面**（大部分完成）：

@@ -88,6 +88,7 @@ final class Pages {
         ModStore.Mod ew = store().online();
         if (ew == null) return a.getString(R.string.net_no_mod, new File(GameCheck.gameDir(a), "mods").getPath());
         if (!ew.unsupported.isEmpty()) return a.getString(R.string.net_wrong_mod, onlineBuilt());
+        if (store().needsBuild) return a.getString(R.string.net_need_build);
         return null;
     }
 
@@ -264,9 +265,24 @@ final class Pages {
             showUpdate();
             right.addView(updateBox, Ui.full(0, 0, 0, dp(10)));
         }
+        if (Proxy.available(a) && store().needsBuild) {  // the next step: first, once the mod is there
+            right.addView(build(), store().onlineFits() ? 0 : right.getChildCount(), Ui.full(0, 0, 0, dp(10)));
+        }
         right.addView(steps);
         page.addView(columns(scroll(room.idle() ? joinRoom(room) : room(room)), scroll(right), 1f, 0.75f), fill());
         return page;
+    }
+
+    /** The game's code as built has no multiplayer: build it again, once the mod is there. */
+    private View build() {
+        LinearLayout pane = pane();
+        pane.addView(Ui.text(a, a.getString(R.string.net_build_title), 16, TEXT, true));
+        pane.addView(Ui.text(a, a.getString(store().onlineFits() ? R.string.net_build_text : R.string.net_build_mod_first, onlineBuilt()),
+                13, DIM, false), Ui.full(0, dp(4), 0, 0));
+        Button go = small(R.string.native_action, v -> a.confirmBuild(null));
+        enable(go, store().onlineFits() && !installing && a.canBuild());
+        pane.addView(go, Ui.full(0, dp(8), 0, 0));
+        return pane;
     }
 
     private String onlineBuilt() {

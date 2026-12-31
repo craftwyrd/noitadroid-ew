@@ -1,6 +1,8 @@
 # Builds the public APK and publishes it as a release when a version tag is pushed (v0.4.0, say).
-# - The APK has no game code, no FMOD and no mod DLLs: the app builds the game on the device from the user's own copy.
-#   The build with online play in it contains recompiled game code, so it's never built or published here.
+# - The APK has no game code, no FMOD and no mod DLLs: the app builds the game on the device from the user's own copy,
+#   with the online mod's DLLs when the user has that mod. An APK from build_game.py contains recompiled game code, so
+#   it's never built or published here.
+# - The multiplayer proxy comes from craftwyrd/noita_entangled_worlds, at the release device_build.py's EW_VERSION names.
 # - Publishing needs two repository secrets, the key every version is signed with (else installed apps can't be updated):
 #   SIGNING_KEYSTORE_BASE64 and SIGNING_KEYSTORE_PASSWORD (alias: noitadroid).
 # - The toolchain the app carries takes hours to build (LLVM), so it's kept as a prerelease named after its sources'
@@ -109,6 +111,22 @@ jobs:
           pipx install uv
           tools/android/deps.sh
 
+      - name: Find the online mod's version
+        id: ew
+        run: echo "version=$(sed -n 's/^EW_VERSION = "\(.*\)"$/\1/p' tools/android/device_build.py)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: craftwyrd/noita_entangled_worlds
+          ref: v${{ steps.ew.outputs.version }}
+          path: build/ew
+
+      - name: Build the multiplayer proxy
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android
+          rustup default stable
+          uv run tools/android/build_proxy.py --ew build/ew
+
       - name: Build
         env:
           KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
@@ -135,7 +153,7 @@ jobs:
           apk=$(ls noitadroid-ew-*.apk)
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | grep SHA-256
           unzip -l "$apk" > files.txt
-          grep -q 'lib/arm64-v8a/libnd_llvm.so' files.txt && grep -q 'assets/kit.zip' files.txt
+          grep -q 'lib/arm64-v8a/libnd_llvm.so' files.txt && grep -q 'assets/kit.zip' files.txt && grep -q 'lib/arm64-v8a/libewproxy.so' files.txt
           unzip -p "$apk" assets/kit.zip > kit.zip && unzip -l kit.zip >> files.txt
           if grep -iE 'libmain\.so|libfmod|noita\.exe|data\.wak|\.dll$|chunk[0-9]+\.c' files.txt; then
             echo "::error::Game, mod or FMOD files in the APK"; exit 1
@@ -149,8 +167,10 @@ jobs:
 
           - 要求：arm64、Android 11 以上，建议 8 GB 以上内存。
           - 声音：需要自行下载 Android 版 FMOD Engine 2.01.23 并在 App 里导入。
-          - **这个版本不支持联机（Entangled Worlds）和带 DLL 的 mod**，只支持单机和纯 Lua mod。
+          - 联机：支持加入电脑开的 Entangled Worlds 房间，所有人都要用 @EW@ 版。在「联机」页安装 quant.ew，再点「在这台设备上构建」。手机不能开房。
+          - 其他带 DLL 的 mod 暂不支持，纯 Lua mod 可以用。
 
           EOF
+          sed -i "s/@EW@/$(sed -n 's/^EW_VERSION = "\(.*\)"$/\1/p' tools/android/device_build.py)/" notes.md
           gh release create "$GITHUB_REF_NAME" noitadroid-ew-*.apk --verify-tag --latest \
             --title "noitadroid-ew $GITHUB_REF_NAME" --notes-file notes.md

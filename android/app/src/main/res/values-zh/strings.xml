@@ -239,6 +239,10 @@
     <string name="net_ended">房间已断开：房主离开了，或者你被移出了房间。</string>
     <string name="net_join_first">请先加入房间。</string>
     <string name="net_no_proxy">这个 App 没有打包联机功能。</string>
+    <string name="net_need_build">要先构建带联机的游戏代码。</string>
+    <string name="net_build_title">构建联机版</string>
+    <string name="net_build_text">联机要把 quant.ew %1$s 和游戏代码一起在这台设备上构建，以前构建过不带联机的也要再构建一次。联机版的运行速度会慢一些。</string>
+    <string name="net_build_mod_first">先在上面安装 quant.ew %1$s，再连同它构建游戏代码。</string>
     <string name="net_bad_name">请填写游戏名。</string>
     <string name="net_bad_port">端口是 1 到 65535 的数字。</string>
     <string name="net_preparing">正在准备…</string>

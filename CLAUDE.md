@@ -10,7 +10,8 @@ fork 关系：`zhouwuqi/noitadroid`（GOG 版）→ `PepePondo/noitadroid`（Ste
 
 - `noita.exe` 等游戏文件、由它们生成的 C 代码和 APK 都含游戏代码：不提交、不上传、不分发。它们都在被忽略的 `build/`、`.local-deps/` 里。
 - 只推送到 `origin`（<https://github.com/craftwyrd/noitadroid-ew>，默认分支 `mod-dlls`），用户要求时才推。不推送到 `porthub`、`upstream`。
-- 发版：推 `vX.Y.Z` 标签，`.github/workflows/release.yml` 自动构建并发布。只发不含游戏代码的公开版，带联机的 APK 含游戏代码，不能放进流水线或 Releases。
+- 发版：推 `vX.Y.Z` 标签，`.github/workflows/release.yml` 自动构建并发布。只发不含游戏代码的公开版（`build_app.py`，用户在手机上用自己的游戏和 `quant.ew` 构建，支持联机）。`build_game.py` 做的 APK 含游戏代码，不能放进流水线或 Releases。
+- 公开版支持的联机版本写在 `tools/android/device_build.py` 的 `EW_VERSION` 和 `MOD_DLLS`，升级步骤见 `docs/ANDROID.zh.md`。
 - 联机 mod 和代理的源码在另一个仓库 `D:\Cage\save\noita_entangled_worlds`，有自己的 CLAUDE.md。
 
 ## 原理

@@ -242,6 +242,10 @@
     <string name="net_ended">The room has ended: the host left, or removed you.</string>
     <string name="net_join_first">Join a room first.</string>
     <string name="net_no_proxy">This build of the app has no multiplayer.</string>
+    <string name="net_need_build">Build the game\'s code with multiplayer first.</string>
+    <string name="net_build_title">Build for multiplayer</string>
+    <string name="net_build_text">The game\'s code has to be built on this device together with quant.ew %1$s, also when it was built without before. Code with multiplayer runs somewhat slower.</string>
+    <string name="net_build_mod_first">Install quant.ew %1$s above first, then build the game\'s code with it.</string>
     <string name="net_bad_name">Enter your name.</string>
     <string name="net_bad_port">The port is a number up to 65535.</string>
     <string name="net_preparing">Preparing…</string>

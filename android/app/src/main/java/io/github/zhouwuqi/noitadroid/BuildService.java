@@ -24,6 +24,7 @@ import java.io.PrintStream;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
@@ -220,9 +221,10 @@ public class BuildService extends Service {
         log.println("free memory " + freeMb + " MB, " + cores + " cores: " + jobs + " compiles, " + liftJobs
                 + " lift workers");
         File out = NativeBuild.gameLib(this);
-        List<String> cmd = Arrays.asList(lib + "/libnd_python.so", "-u", work + "/tools/android/device_build.py",
+        List<String> cmd = new ArrayList<>(Arrays.asList(lib + "/libnd_python.so", "-u", work + "/tools/android/device_build.py",
                 "--game", game.getPath(), "--out", out.getPath(), "--jobs", String.valueOf(jobs),
-                "--lift-jobs", String.valueOf(liftJobs));
+                "--lift-jobs", String.valueOf(liftJobs)));
+        if (new ModStore(this).onlineFits()) cmd.add("--online");
         String[] error = {null};
         int status = run(cmd, work, env -> {
             env.put("NOITADROID_TOOLCHAIN", lib);

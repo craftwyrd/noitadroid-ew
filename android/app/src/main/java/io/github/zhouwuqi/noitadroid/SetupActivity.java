@@ -477,8 +477,13 @@ public class SetupActivity extends Activity implements NativeBuild.Listener, Gam
 
     // --- building
 
+    boolean canBuild() {
+        return check.files == GameCheck.State.OK && check.version == GameCheck.State.OK && !BuildService.running()
+                && !NativeBuild.STATUS.running;
+    }
+
     /** Before the first build: what it takes (time, heat, the charger), then BuildService. */
-    private void confirmBuild(File installer) {
+    void confirmBuild(File installer) {
         // plugged in, not BatteryManager.isCharging(): that one is only true while the level goes up, which on a
         // computer's USB port, with the device busy, it may not
         Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -503,7 +508,7 @@ public class SetupActivity extends Activity implements NativeBuild.Listener, Gam
         BuildService.start(this, installer);
         wasRunning = true;
         message("", TEXT);
-        show();
+        openTab(SETTINGS);  // where its progress shows
     }
 
     /** BuildService's progress (main thread). */
@@ -526,6 +531,7 @@ public class SetupActivity extends Activity implements NativeBuild.Listener, Gam
             } else if (s.done) {
                 long secs = (System.currentTimeMillis() - s.startedAt) / 1000;
                 message(getString(R.string.build_done, secs / 60, secs % 60), GOOD);
+                pages.reload();  // which mods' DLLs it has now
             } else {
                 message(getString(R.string.build_cancelled), DIM);
             }

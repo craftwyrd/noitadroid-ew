@@ -31,7 +31,8 @@ import java.util.zip.ZipInputStream;
  * Workshop's, in a save from a PC) stay as they are.
  *
  * A mod's DLLs only load when the APK has them recompiled, and exactly those (runtime/moddll.c): the build script
- * lists them in noitadroid.properties, and a mod with any other DLL can't be turned on here.
+ * lists them in noitadroid.properties, and a mod with any other DLL can't be turned on here. An app that builds the
+ * game's code on the device has them only once it was built with the online mod there (NativeBuild.hasOnline).
  */
 final class ModStore {
     static final String ONLINE = "quant.ew";  // on with the Multiplayer page's switch, not its own
@@ -53,12 +54,14 @@ final class ModStore {
     private final File folder;
     private final Set<String> built;  // null when the APK doesn't say
     final String onlineBuilt;  // the version of the online mod the APK was built from, or null
+    final boolean needsBuild;  // the game's code was built without the online mod's DLLs
     private final List<Mod> all = new ArrayList<>();
 
     ModStore(Context c) {
         folder = new File(GameCheck.gameDir(c), "mods");
         Properties p = NativeBuild.properties(c);
         built = builtDlls(p);
+        needsBuild = !NativeBuild.hasOnline(c, p);
         onlineBuilt = p.getProperty("ew.version");
         String config = read(CONFIG);
         Set<String> listed = new HashSet<>();
@@ -98,6 +101,12 @@ final class ModStore {
     Mod online() {
         for (Mod m : mods()) if (m.dir.equals(ONLINE)) return m;
         return null;
+    }
+
+    /** The online mod is there, with the DLLs this app plays. */
+    boolean onlineFits() {
+        Mod m = online();
+        return m != null && m.dlls > 0 && m.unsupported.isEmpty();
     }
 
     /** The version of the online mod in the folder, or null. */
@@ -182,7 +191,9 @@ final class ModStore {
                 findDlls(f, m);
             } else if (f.getName().toLowerCase(Locale.ROOT).endsWith(".dll")) {
                 m.dlls++;
-                if (built != null && !built.contains(identity(f))) m.unsupported.add(f.getName());
+                // The online mod's page says when only the build is missing.
+                boolean has = built == null || built.contains(identity(f)) && (!needsBuild || m.dir.equals(ONLINE));
+                if (!has) m.unsupported.add(f.getName());
             }
         }
     }

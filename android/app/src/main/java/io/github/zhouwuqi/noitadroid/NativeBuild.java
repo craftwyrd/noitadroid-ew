@@ -76,6 +76,20 @@ final class NativeBuild {
     }
 
     /**
+     * Whether the game's code has the online mod's DLLs, of the version this app plays. Inside an APK it does; built on
+     * the device, only when the mod was there at the time (BuildService).
+     */
+    static boolean hasOnline(Context c, Properties p) {
+        if (!onDevice(p)) return true;
+        try {
+            JSONObject j = new JSONObject(read(gameInfo(c)));
+            return gameLib(c).isFile() && j.optString("ew").equals(p.getProperty("ew.version"));
+        } catch (IOException | JSONException e) {
+            return false;
+        }
+    }
+
+    /**
      * assets/<zip> in dir, unless the version there is this one already. A different version (or a half-done
      * extraction) is deleted first.
      */

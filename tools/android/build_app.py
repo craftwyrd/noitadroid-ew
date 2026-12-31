@@ -3,7 +3,8 @@ FMOD. The app builds the game's code on the device from the user's own copy (too
 toolchain it carries (tools/android/build_toolchain.py, which must have run), and the user brings FMOD.
 
 Staged in build/android-app (android/app's Gradle build with -Pnoitadroid.public):
-  jniLibs/arm64-v8a/        libSDL2.so and the toolchain's programs and libraries
+  jniLibs/arm64-v8a/        libSDL2.so, the toolchain's programs and libraries, and the multiplayer proxy
+                            (tools/android/build_proxy.py, which must have run too)
   assets/toolchain.zip      the toolchain's data: clang's headers, the sysroot, Python's library, D8
   assets/kit.zip            what device_build.py builds with, laid out as in the repo: the tools and runtime (not ignored),
                             the Khronos registry, LuaJIT's, gl4es's and SDL2's headers, LuaJIT and gl4es built for
@@ -28,7 +29,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import target  # noqa: E402
 import build_all  # noqa: E402
+import build_proxy  # noqa: E402
 import device_build  # noqa: E402
+import pe  # noqa: E402
 
 ROOT = target.ROOT
 OUT = ROOT / "build/android-app"
@@ -80,6 +83,11 @@ def main():
     args = ap.parse_args()
     if not (TOOLCHAIN / "jniLibs/arm64-v8a/libnd_llvm.so").exists():
         sys.exit("no toolchain: run tools/android/build_toolchain.py first")
+    if not build_proxy.OUT.exists():
+        sys.exit("no multiplayer proxy: run tools/android/build_proxy.py first")
+    proxy = re.search(r'^version = "([^"]+)"', (build_proxy.STAGE / "Cargo.toml").read_text(), re.M).group(1)
+    if proxy != device_build.EW_VERSION:
+        sys.exit(f"the proxy is {proxy}, but device_build.py recompiles quant.ew {device_build.EW_VERSION}")
     for d in (JNI, ASSETS):
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
@@ -89,7 +97,7 @@ def main():
         if not lib.exists():
             sys.exit(f"{lib} is missing: run tools/android/deps.sh (and tools/build_all.py's LuaJIT build)")
 
-    for lib in [target.DEPS / "build/SDL2/libSDL2.so", *(TOOLCHAIN / "jniLibs/arm64-v8a").glob("*.so")]:
+    for lib in [target.DEPS / "build/SDL2/libSDL2.so", build_proxy.OUT, *(TOOLCHAIN / "jniLibs/arm64-v8a").glob("*.so")]:
         shutil.copy2(lib, JNI / lib.name)
 
     files = kit_files()
@@ -99,11 +107,13 @@ def main():
     kit = write_zip(ASSETS / "kit.zip", entries)
     data = TOOLCHAIN / "assets/toolchain"
     tc = write_zip(ASSETS / "toolchain.zip",
-                   {str(p.relative_to(data)): p.read_bytes() for p in data.rglob("*") if p.is_file()})
+                   {str(p.relative_to(data)): p.read_bytes() for p in data.rglob("*") if p.is_file()}
+                   | {"licenses/noita_entangled_worlds.txt": (build_proxy.STAGE / "LICENSE-MIT").read_bytes()})
 
     props = {f"{name}.sha256": want for name, want in device_build.EXPECTED.items()}
     props.update({"data.wak.size": DATA_WAK_SIZE, "native": "device", "native.abi": device_build.NATIVE_ABI,
-                  "mod.dlls": "",  # none are recompiled on the device: the launcher then refuses mods with DLLs
+                  "ew.version": device_build.EW_VERSION,
+                  "mod.dlls": ",".join(f"{Path(pe.MODULES[m][0]).name}:{pe_id}" for m, (_, pe_id) in device_build.MOD_DLLS.items()),
                   "kit.version": kit,
                   "toolchain.version": tc})
     (ASSETS / "noitadroid.properties").write_text("".join(f"{k}={v}\n" for k, v in props.items()))

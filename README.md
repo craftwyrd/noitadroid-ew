@@ -9,8 +9,11 @@ problems with this fork here, not there.
 The Windows game is statically recompiled to ARM64, with no emulator and no Wine or Proton. noitadroid is built on
 [mina4mac](https://github.com/paulstraw/mina4mac), which does the same for Apple Silicon Macs.
 
-> **The released APK has no online play and no mods with DLLs yet**, only single player and Lua mods. Those need a
-> build with the game inside, made on a PC from your own game (see "Building from source"), which can't be shared.
+**Online play** ([Noita Entangled Worlds](https://github.com/craftwyrd/noita_entangled_worlds)): the app joins a room
+opened on a PC, by address; it can't open one, and Steam rooms don't work. Everyone needs the same version, which the
+app's Multiplayer page names. Install the mod there, then **Build on this device**: the game's code is built with the
+mod's DLLs, on the device, from the copy you installed. Such code runs somewhat slower, so without the mod the app builds
+the faster kind. Other mods with DLLs don't work yet; Lua mods do.
 
 What this fork changes:
 - It builds Steam's `noita.exe` (build 17130612, Jan 25 2025) instead of GOG's: [docs/STEAM.md](docs/STEAM.md).
@@ -183,6 +186,8 @@ tools/android/deps.sh                         # gl4es and SDL2 for Android, into
 
 ```sh
 uv run tools/android/build_toolchain.py llvm ld sysroot python capstone pefile d8   # LLVM takes about an hour and 10 GB
+git clone -b v2.2.2 https://github.com/craftwyrd/noita_entangled_worlds build/ew   # EW_VERSION in device_build.py
+uv run tools/android/build_proxy.py --ew build/ew   # the multiplayer proxy; needs Rust with the target aarch64-linux-android
 uv run tools/android/build_app.py --release   # build/android-app/noitadroid-<version>.apk
 ```
 
@@ -213,7 +218,8 @@ More:
   [capstone](https://www.capstone-engine.org) (BSD), [pefile](https://github.com/erocarrera/pefile) (MIT),
   Android's D8 and the NDK's sysroot and runtime libraries (Apache-2.0),
   [SDL2](https://libsdl.org) (zlib), [LuaJIT](https://luajit.org) (MIT) and
-  [gl4es](https://github.com/ptitSeb/gl4es) (MIT).
+  [gl4es](https://github.com/ptitSeb/gl4es) (MIT), and the proxy of
+  [Noita Entangled Worlds](https://github.com/craftwyrd/noita_entangled_worlds) (MIT or Apache-2.0).
 - **FMOD** is under FMOD's own license, and you download it yourself.
 - **noitadroid** by zhouwuqi, and its icon, and this fork's changes are MIT; see [LICENSE](LICENSE).
 

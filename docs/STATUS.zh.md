@@ -50,7 +50,7 @@
 - mod DLL 抛出 C++ 异常时游戏会直接退出。
 - LuaJIT FFI 不支持回调（把 Lua 函数转成 C 指针），会报普通的 Lua 错误；cdata 操作不进 JIT，比 PC 慢。
 - 声音要用户自己导入 FMOD：在「设置」页打开 fmod.com，下载 Android 版 FMOD Engine 2.01.23，再点导入，见 `docs/ANDROID.zh.md`。没导入时静音。Steam 版导入真 FMOD 后能否出声**还没测过**。
-- 在手机上构建的公开版流程（`tools/android/device_build.py`）没有适配 mod DLL，所以 Releases 里的 APK 不能联机，也不能用带 DLL 的 mod。
+- 公开版（Releases 里的 APK，在手机上构建）支持联机，但只认 `device_build.py` 里写定的那一版 `quant.ew`，其他带 DLL 的 mod 不支持。装过联机版构建后，单机也用这份较慢的代码；要换回单机版，得删掉 `quant.ew` 并重装 App 再构建。
 - 发版需要仓库 secrets `SIGNING_KEYSTORE_BASE64`、`SIGNING_KEYSTORE_PASSWORD`。工具链存在 `toolchain-*` 预发布里，不要删，否则下次发版要重新编译几小时。
 
 - 联机时停住 8 秒以上会让帧率崩掉的 bug 已在联机 mod v2.2.2 修好（`player_sync.lua` 把 fps 下限设为 1，以前算出 0，`ewext` 拿它做除数得到 NaN/inf）。用正式发布的 2.2.2 在 Linux 双开复测，停 15 秒后两边都恢复。真机和切到后台没测；`diff_model.rs:1912` 的除法本身没加防护。

@@ -26,6 +26,7 @@ ROOT = target.ROOT
 HERE = Path(__file__).resolve().parent / "proxy"
 STAGE = ROOT / "build/proxy"
 RUST = target.DEPS / "rust"
+OUT = ROOT / "build/android/jniLibs/arm64-v8a/libewproxy.so"
 TRIPLE, API = "aarch64-linux-android", 30
 # From noita_proxy/src. net/ comes whole; the overlay then replaces its Steam and voice chat.
 FILES = ("net.rs", "net", "lobby_code.rs", "paths.rs", "perks.rs", "game_settings.rs", "player_cosmetics.rs",
@@ -62,6 +63,7 @@ def stage(ew: Path) -> str:
     copy(proxy / "assets/perks", STAGE / "assets/perks")
     copy(proxy / "tangled", STAGE / "tangled")
     copy(ew / "shared", STAGE / "shared")
+    copy(ew / "LICENSE-MIT", STAGE / "LICENSE-MIT")  # for the APK's licenses (build_app.py)
     manifest = (HERE / "Cargo.toml.in").read_text().replace("@VERSION@", version)
     if not (STAGE / "Cargo.toml").exists() or (STAGE / "Cargo.toml").read_text() != manifest:
         (STAGE / "Cargo.toml").write_text(manifest)
@@ -90,10 +92,9 @@ def main():
             f"CARGO_TARGET_{under.upper()}_LINKER": clang,
             f"CARGO_TARGET_{under.upper()}_RUSTFLAGS": "-C link-arg=-Wl,-z,max-page-size=16384"}
     subprocess.run([cargo, "build", "--release", "--lib", "--target", TRIPLE], cwd=STAGE, env=env, check=True)
-    out = ROOT / "build/android/jniLibs/arm64-v8a/libewproxy.so"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(STAGE / f"target/{TRIPLE}/release/libewproxy.so", out)
-    print(f"{out.relative_to(ROOT)}: noita_proxy {version}, {out.stat().st_size / 1e6:.1f} MB")
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(STAGE / f"target/{TRIPLE}/release/libewproxy.so", OUT)
+    print(f"{OUT.relative_to(ROOT)}: noita_proxy {version}, {OUT.stat().st_size / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":

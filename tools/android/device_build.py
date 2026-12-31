@@ -2,7 +2,11 @@
 tools/android/build_game.py do on a PC. The app's BuildService runs it with the app's own toolchain
 (tools/android/build_toolchain.py); it also runs on a PC with the NDK, for testing.
 
-  python tools/android/device_build.py --game <folder with noita.exe> --out <libmain.so> [--jobs N] [--lift-jobs N]
+  python tools/android/device_build.py --game <folder with noita.exe> --out <libmain.so> [--online] [--jobs N] [--lift-jobs N]
+
+With --online it also recompiles the DLLs of the online mod (quant.ew) in the game's mods folder, and every function
+checks for the hooks they make. That costs speed, and the profile doesn't fit such code, so a build without is better
+for playing alone.
 
 It runs in a kit: a copy of the repo's tools, runtime, headers and prebuilt LuaJIT and gl4es, laid out as in the repo
 (tools/android/build_app.py packs it). Its outputs go in the kit's build/. Every stage keeps what it finished, so a
@@ -45,6 +49,15 @@ EXPECTED = {
 # 2: NoitaActivity passes --game; 3: --env and nativeSetCores (the Performance page); 4: the boost mode, the relaunch
 NATIVE_ABI = 4
 MODULES = ("msvcp120", "noita")  # msvcp120 first: noita's register summaries use its exports'
+# --online: Noita Entangled Worlds' release that the app plays, and its DLLs by module (tools/pe.py): the file's sha256,
+# and what the launcher (ModStore) knows it by, from its PE header (entry:size:stamp). The proxy in the APK must be of
+# the same version. For a new release, test it on a PC first (docs/ANDROID.zh.md), then change these.
+EW_VERSION = "2.2.2"
+MOD_DLLS = {
+    "nsew": ("4128109f9ddb1f1893f91d4143c46da066ba1cbc3584fbfc56ea26bb9aac0779", "9d84:10000:67951e4f"),
+    "np": ("b2292ec67b0bbabfc07ec9447fb4bd9c030b5669c17a11b90c5768cd5c69d76c", "2efa6:9a000:67951e4f"),
+    "ewext": ("7ee86644caf33acd4a3d2fd5bdc65ebeb053b161de136b119e59916d907f753d", "13b0:130000:6b359006"),
+}
 # Stage weights for the progress bar: seconds on a Snapdragon G3x Gen 2 (AYANEO Pocket S).
 STAGES = {"check": 2, "discover": 125, "bridges": 10, "regsum": 200, "lift": 130, "compile": 170, "link": 340}
 # ThinLTO: on the Pocket S heavy scenes run about 20% faster with it, for about 3 minutes more of build (docs/ANDROID.zh.md).
@@ -172,6 +185,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--game", required=True, type=Path, help="the folder with noita.exe")
     ap.add_argument("--out", required=True, type=Path, help="where libmain.so goes (and libmain.json beside it)")
+    ap.add_argument("--online", action="store_true", help="with the online mod's DLLs, from its folder in the game's mods")
     ap.add_argument("--jobs", type=int, default=os.cpu_count(), help="parallel compiles")
     ap.add_argument("--lift-jobs", type=int, default=min(6, os.cpu_count() or 1),
                     help="parallel lift workers (each can grow to 1-2 GB)")
@@ -191,6 +205,14 @@ def main():
                 raise RuntimeError(f"{args.game / name} is missing")
             if sha256(args.game / name) != want:
                 raise RuntimeError(f"{name} isn't Steam's build 17130612")
+        import pe  # noqa: E402
+        modules = [*MODULES, *MOD_DLLS] if args.online else list(MODULES)
+        for m in modules[len(MODULES):]:
+            file = args.game / pe.MODULES[m][0]
+            if not file.exists():
+                raise RuntimeError(f"{file} is missing")
+            if sha256(file) != MOD_DLLS[m][0]:
+                raise RuntimeError(f"{file.name} isn't quant.ew {EW_VERSION}'s")
         PROGRESS.finish()
 
         import build_all  # noqa: E402
@@ -201,14 +223,19 @@ def main():
         ForkPool.jobs = args.lift_jobs
         state = ROOT / "build/state"
         state.mkdir(parents=True, exist_ok=True)
+        kind = state / "modules"
+        if not kind.exists() or kind.read_text() != " ".join(modules):  # the hook checks are in every function's code
+            for ok in ROOT.glob("build/*/gen/chunk*.ok"):
+                ok.unlink()
+            kind.write_text(" ".join(modules))
 
         stage = "discover"
         PROGRESS.start(stage)
-        for i, m in enumerate(MODULES):
+        for i, m in enumerate(modules):
             if not (state / f"discover-{m}").exists():
                 subprocess.run([sys.executable, str(HERE.parent / "discover.py"), m], check=True, cwd=ROOT)
                 (state / f"discover-{m}").touch()
-            PROGRESS.update(i + 1, len(MODULES))
+            PROGRESS.update(i + 1, len(modules))
         PROGRESS.finish()
 
         stage = "bridges"  # SDL's and GL's, for Android; regsum reads their HOST declarations from build/gen_all
@@ -223,16 +250,17 @@ def main():
         stage = "regsum"
         PROGRESS.start(stage)
         starts_by_mod = {}
-        for m in MODULES:
+        for m in modules:
             prog = Program(m)
             prog.is_ordered(prog.t_lo)  # tools/memorder.py's analysis, cached, before the workers
             starts_by_mod[m] = build_all._module_starts(prog)
             del prog
         starts = sorted(a for s in starts_by_mod.values() for a in s)
+        hook_index = {a: i for i, a in enumerate(starts)} if args.online else None
         write_if_changed(build_all.GEN / "decls.h", "\n".join(f"void F_{a:08x}(CPU *restrict c);" for a in starts))
         sums = {}
-        ForkPool.total = len(MODULES) * build_all.CHUNKS
-        for i, m in enumerate(MODULES):
+        ForkPool.total = len(modules) * build_all.CHUNKS
+        for i, m in enumerate(modules):
             ForkPool.offset = i * build_all.CHUNKS
             sums[m] = build_all.regsum_for(m)  # cached by tools/regsum.py
         PROGRESS.finish()
@@ -241,37 +269,31 @@ def main():
         PROGRESS.start(stage)
         ic = build_all._load_ic(build_all.IC_SITES, set(starts)) if build_all.IC_SITES.exists() else {}
         jobs = []
-        for m in MODULES:
+        for m in modules:
             gen = build_dir(m) / "gen"
             gen.mkdir(parents=True, exist_ok=True)
             ms = starts_by_mod[m]
             jobs += [(m, k, ms[k::build_all.CHUNKS]) for k in range(build_all.CHUNKS)]
         lifted = 0
         ForkPool.total = len(jobs)
-        for m in MODULES:
+        for m in modules:
             todo = [j for j in jobs if j[0] == m and not (build_dir(m) / "gen" / f"chunk{j[1]:03}.ok").exists()]
             lifted += sum(1 for j in jobs if j[0] == m) - len(todo)
             PROGRESS.update(lifted, len(jobs))
             if todo:
                 ForkPool.offset = lifted
-                with ForkPool(initializer=build_all._init, initargs=(m, False, ic, "live", *sums[m], "off")) as pool:
+                with ForkPool(initializer=build_all._init, initargs=(m, False, ic, "live", *sums[m], "off", hook_index)) as pool:
                     pool.map(lift_chunk, todo)
                 lifted += len(todo)
-        table = ['#include "rt.h"', '#include "decls.h"',  # as tools/build_all.py writes it
-                 "const FnEntry FN_TABLE[] = {" + ",".join(f"{{{a:#x}u,F_{a:08x}}}" for a in starts) + "};",
-                 f"const int FN_COUNT = {len(starts)};"]
-        ic_fns = sorted({t for ts in ic.values() for t in ts})
-        table += ["const uint32_t IC_TARGETS[] = {" + ",".join([f"{t:#x}u" for t in ic_fns] + ["0"]) + "};",
-                  f"const int IC_TARGET_COUNT = {len(ic_fns)};"]
-        write_if_changed(build_all.GEN / "table.c", "\n".join(table))
-        write_if_changed(build_all.GEN / "modules.txt", "\n".join(MODULES))  # build_game.sources reads it
+        write_if_changed(build_all.GEN / "table.c", build_all.table_c(modules, starts, ic, args.online))
+        write_if_changed(build_all.GEN / "modules.txt", "\n".join(modules))  # build_game.sources reads it
         PROGRESS.finish()
 
         stage = "compile"
         PROGRESS.start(stage)
         build_game.OBJ.mkdir(parents=True, exist_ok=True)
         srcs = sorted(build_game.sources(), key=lambda s: -s.stat().st_size)  # the big chunks first
-        pgo = [f"-fprofile-use={build_game.PGO_DATA}"]
+        pgo = [] if args.online else [f"-fprofile-use={build_game.PGO_DATA}"]
         newer_than = build_game.deps_mtime(" ".join([*build_game.target.cc(), *LTO, *pgo]))
         done = 0
         with ThreadPoolExecutor(max(1, args.jobs)) as ex:
@@ -297,6 +319,8 @@ def main():
         kit = (ROOT / "KIT_VERSION").read_text().strip() if (ROOT / "KIT_VERSION").exists() else "dev"
         info = {**{name: want for name, want in EXPECTED.items()}, "abi": NATIVE_ABI, "kit": kit, "built": int(time.time()),
                 "sha256": sha256(tmp)}
+        if args.online:
+            info["ew"] = EW_VERSION
         tmp.replace(args.out)
         args.out.with_suffix(".json").write_text(json.dumps(info, indent=1) + "\n")
         PROGRESS.finish()
