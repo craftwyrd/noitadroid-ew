@@ -1,10 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="setup_subtitle">Noita 安卓版：首次启动</string>
-    <string name="setup_intro">这个应用里没有 Noita 本体：它运行的是你自己的那份游戏，也就是 Steam 上的 Windows 版（版本 %1$s），重编译到了 Android 上。右边列出了它还需要什么。全部就绪后，打开应用会直接进入游戏。</string>
-    <string name="setup_ready">全部就绪。</string>
-    <string name="setup_not_ready">还没准备好：请看标 ✕ 的项。</string>
-    <string name="start">开始游戏</string>
+    <string name="start">启动游戏</string>
     <string name="setup_language">English</string>
     <string name="recheck">重新检查</string>
 
@@ -15,7 +11,7 @@
 
     <string name="files_title">游戏文件</string>
     <string name="files_waiting">授予存储权限后才能检查。</string>
-    <string name="files_missing_all">把你的 Noita 文件夹（有 noita.exe 的那个）里的所有内容拷到 %1$s。用 USB 连电脑时，它在「内部存储 › noitadroid › Noita」，文件夹已经建好了。用 adb 的话，tools/android/push_game.sh 会帮你拷。</string>
+    <string name="files_missing_all">把你的 Noita 文件夹（有 noita.exe 的那个）里的所有内容拷到 %1$s。用 USB 连电脑时，它在「内部存储 › noitadroid-steam › Noita」，文件夹已经建好了。用 adb 的话，tools/android/push_game.sh 会帮你拷。</string>
     <string name="files_missing_some">%1$s 里有一部分游戏文件，但缺少：%2$s。请把整个 Noita 文件夹（有 noita.exe 的那个）拷进来。</string>
     <string name="files_incomplete">data/data.wak 现在是 %1$s，应该是 %2$s：没拷完（或者还在拷）。</string>
     <string name="files_ok">已在 %1$s 找到。</string>
@@ -30,7 +26,7 @@
     <string name="sound_missing">这个应用构建时没有加入 FMOD，所以游戏没有声音。FMOD 的许可证不允许分享它，只能由构建应用的人自己加入（tools/android/setup_fmod.sh）。不影响游玩。</string>
 
     <!-- 游戏内菜单（GameDrawer）：从左边缘滑出 -->
-    <string name="menu_paused">游戏已暂停。</string>
+    <string name="menu_running">菜单打开时游戏仍在继续。</string>
     <string name="menu_saves">存档</string>
     <string name="menu_saves_hint">导出为 zip，或从 zip 导入（电脑版的存档也可以）。</string>
     <string name="menu_export">导出</string>
@@ -57,15 +53,15 @@
     <string name="menu_touch">触控按键</string>
     <string name="menu_touch_edit">触控按键设置…</string>
     <string name="touch_title">触控按键</string>
-    <string name="touch_state_on">已开启。</string>
-    <string name="touch_state_off">已关闭：点屏幕相当于鼠标。</string>
+    <string name="touch_state_on">游玩时一直显示，接了手柄也不隐藏。</string>
+    <string name="touch_state_off">不显示：点屏幕相当于鼠标。</string>
     <string name="touch_state_auto_shown">自动：没有连接手柄，正在显示。</string>
     <string name="touch_state_auto_hidden">自动：已连接手柄，不显示。</string>
     <string name="touch_mode_auto">自动</string>
-    <string name="touch_mode_on">开启</string>
-    <string name="touch_mode_off">关闭</string>
+    <string name="touch_mode_on">总是显示</string>
+    <string name="touch_mode_off">不显示</string>
     <string name="touch_layout">布局</string>
-    <string name="touch_layout_hint">在暂停的游戏画面上拖动按键。按键只在游玩时显示：菜单里全部隐藏，开背包时只留关闭背包的那个键。按键之外的地方点屏幕仍然相当于鼠标，可以点菜单、整理背包、指哪打哪。</string>
+    <string name="touch_layout_hint">在游戏画面上拖动按键。按键只在游玩时显示：菜单里全部隐藏，开背包时只留关闭背包的那个键。按键之外的地方点屏幕仍然相当于鼠标，可以点菜单、整理背包、指哪打哪。</string>
     <string name="touch_edit">调整布局…</string>
     <string name="touch_size">大小 %1$d%%</string>
     <string name="touch_opacity">不透明度 %1$d%%</string>
@@ -95,15 +91,18 @@
     <string name="perf_title">性能设置</string>
     <string name="perf_cores">处理器核心</string>
     <string name="perf_device_3">本机有 %1$d 个超大核、%2$d 个大核和 %3$d 个小核。</string>
-    <string name="perf_device_2">本机有 %1$d 个大核和 %2$d 个小核，没有单独的最快核心，没有可选的。</string>
+    <string name="perf_device_2">本机有 %1$d 个超大核和 %2$d 个其他核心。</string>
     <string name="perf_device_1">本机的 %1$d 个核心都一样，没有可选的。</string>
     <string name="perf_system">系统分配</string>
     <string name="perf_system_hint">由 Android 决定游戏线程放在哪个核心上。</string>
     <string name="perf_split">超大核给主线程</string>
-    <string name="perf_split_hint" formatted="false">游戏主线程独占最快的核心，模拟线程用其余核心。实测快 8–16%。</string>
+    <string name="perf_split_hint" formatted="false">游戏主线程独占最快的核心，模拟线程用其余核心。Pocket S 掌机实测快 8–16%。</string>
     <string name="perf_boost">超大核身兼两职（推荐）</string>
-    <string name="perf_boost_hint" formatted="false">同上，再加一个模拟线程，在主线程等待时使用最快的核心。实测再快 8–13%，温度略高。</string>
+    <string name="perf_boost_hint" formatted="false">同上，再加一个模拟线程，在主线程等待时使用最快的核心。Pocket S 掌机实测再快 8–13%，温度略高。</string>
     <string name="perf_applies">立即生效。模拟线程的数量在下次启动游戏时调整。</string>
+    <string name="perf_resolution">分辨率</string>
+    <string name="perf_native">屏幕原生</string>
+    <string name="perf_resolution_hint">下次启动游戏时生效。画面按较低分辨率输出，再由系统放大：GPU 负担和发热更小，但卡在 CPU 时不会变快。</string>
 
     <string name="export_running">正在导出…</string>
     <string name="export_done">已导出（%1$s），内容是游戏最近一次存盘：游戏在「保存并退出」时保存当前这局。</string>
@@ -168,10 +167,107 @@
     <string name="installer_delete_failed">没能删除安装包。</string>
     <string name="sound_imported">FMOD %1$s，从你自己下载的压缩包导入。</string>
     <string name="sound_archive">没有 FMOD 游戏就没有声音。它的许可证不允许 App 自带，但可以导入你自己下载的：%2$s 里的 %1$s。</string>
-    <string name="sound_missing_device">没有 FMOD 游戏就没有声音，不过它是可选的。它的许可证不允许 App 自带：请在 fmod.com 注册免费账号，下载 Android 版的「FMOD Engine」2.01.x（2.01.23 在旧版本列表里），把 fmodstudioapi20123android.tar.gz 放进「下载」文件夹，再在这里导入。</string>
+    <string name="sound_missing_device">没有 FMOD 游戏就没有声音，不过它是可选的。它的许可证不允许 App 自带：请点「打开 fmod.com」，注册免费账号并登录，下载 Android 版的「FMOD Engine」2.01.x（2.01.23 在旧版本列表里），把 fmodstudioapi20123android.tar.gz 放进「下载」文件夹，再在这里导入。</string>
+    <string name="sound_site">打开 fmod.com</string>
+    <string name="sound_no_browser">这台设备上没有能打开网页的 App。FMOD 的下载页是 %1$s</string>
     <string name="sound_import">导入</string>
     <string name="fmod_importing">正在从 %1$s 导入 FMOD…完成后 App 会重启。</string>
     <string name="fmod_failed">导入 FMOD 失败：%1$s</string>
     <string name="fmod_not_archive">这不是 FMOD 的 Android 版压缩包（fmodstudioapi…android.tar.gz）</string>
     <string name="fmod_wrong_version">这是 FMOD %1$s，游戏需要 2.01.x</string>
+
+    <!-- The launcher (SetupActivity, Pages) -->
+    <string name="tab_mods">Mod</string>
+    <string name="tab_net">联机</string>
+    <string name="tab_touch">触控</string>
+    <string name="tab_settings">设置</string>
+    <string name="sum_not_ready">还不能启动</string>
+    <string name="sum_see_settings">还缺东西，见“设置”</string>
+    <string name="sum_single">单人</string>
+    <string name="sum_online">联机，已在房间 %1$s</string>
+    <string name="sum_online_unset">联机，还没加入房间</string>
+    <string name="sum_mods">另外开启 %1$d 个 mod</string>
+    <string name="sum_no_mods">没有开启其他 mod</string>
+    <string name="sum_fix">去处理</string>
+    <string name="set_change">更改</string>
+    <string name="set_show">开启</string>
+    <string name="set_hide">关闭</string>
+    <string name="mods_import">从 zip 导入</string>
+    <string name="mods_importing">正在导入…</string>
+    <string name="mods_none">还没有 mod。可以从 zip 导入，或把 mod 文件夹复制到 %1$s。</string>
+    <string name="mods_failed">没有成功：%1$s</string>
+    <string name="mods_not_mod">里面没有 mod（找不到 mod.xml）</string>
+    <string name="mods_replace_title">替换 %1$s？</string>
+    <string name="mods_replace_text">已经有同名文件夹的 mod，会先删除它的文件。</string>
+    <string name="mods_replace_go">替换</string>
+    <string name="mod_note_dll">DLL 不受支持</string>
+    <string name="mod_note_online">跟随联机开关</string>
+    <string name="mod_note_full">需要完整权限</string>
+    <string name="mod_dll_missing">App 里没有这些 DLL，或者版本不一致，所以这个 mod 不能运行：%1$s</string>
+    <string name="mod_dll_ok">%1$d 个 DLL 都已编译进 App。</string>
+    <string name="mod_full_hint">需要完整权限：能读写手机上的文件。</string>
+    <string name="mod_full_title">开启 %1$s？</string>
+    <string name="mod_full_text">这个 mod 要求完整权限，能读写手机上的文件，只开启信得过的。游戏设置里的 mod 沙盒也会随之关闭。</string>
+    <string name="mod_full_go">开启</string>
+    <string name="mod_up">上移</string>
+    <string name="mod_down">下移</string>
+    <string name="mod_delete">删除</string>
+    <string name="mod_delete_title">删除 %1$s？</string>
+    <string name="mod_delete_text">会删除 mods/%1$s 文件夹和里面的全部内容。</string>
+    <string name="net_single">单人</string>
+    <string name="net_multi">联机</string>
+    <string name="net_single_title">这次一个人玩</string>
+    <string name="net_single_text">切到“联机”后可以加入房间，启动时会自动开启 quant.ew。</string>
+    <string name="net_host">房间地址（IP 或域名）</string>
+    <string name="net_port">端口</string>
+    <string name="net_failed">没能连上房间：%1$s</string>
+    <string name="net_no_mod">%1$s 里没有 quant.ew，请先安装，或在 Mod 页导入。</string>
+    <string name="net_wrong_mod">quant.ew 的版本和 App 不一致，需要 %1$s。</string>
+    <string name="net_bad_address">请填写房间地址，例如 192.168.1.20。</string>
+    <string name="net_join_title">加入房间</string>
+    <string name="net_name">游戏名</string>
+    <string name="net_name_hint">其他玩家看到的名字</string>
+    <string name="net_join">加入房间</string>
+    <string name="net_connecting">正在连接 %1$s…</string>
+    <string name="net_room_title">已加入房间 %1$s</string>
+    <string name="net_waiting">正在等房主…</string>
+    <string name="net_ready">可以点“启动游戏”了。</string>
+    <string name="net_playing">游戏已连上。</string>
+    <string name="net_role_host">房主</string>
+    <string name="net_role_me">你</string>
+    <string name="net_leave">离开房间</string>
+    <string name="net_ended">房间已断开：房主离开了，或者你被移出了房间。</string>
+    <string name="net_join_first">请先加入房间。</string>
+    <string name="net_no_proxy">这个 App 没有打包联机功能。</string>
+    <string name="net_bad_name">请填写游戏名。</string>
+    <string name="net_bad_port">端口是 1 到 65535 的数字。</string>
+    <string name="net_preparing">正在准备…</string>
+    <string name="net_save_failed">存档没有准备好：%1$s</string>
+    <string name="net_channel">联机房间</string>
+    <string name="net_in_room">在房间 %1$s 里，共 %2$d 人</string>
+    <string name="upd_title">联机 mod</string>
+    <string name="upd_none">未安装</string>
+    <string name="upd_versions">已安装：%1$s，App 支持：%2$s</string>
+    <string name="upd_checking">正在检查更新…</string>
+    <string name="upd_newest">已是最新版本。</string>
+    <string name="upd_install_hint">安装 %1$s 后才能联机，会替换现有的 quant.ew。</string>
+    <string name="upd_new_app">最新版本是 %1$s，这个 App 只支持 %2$s，要更新 App 才能用。在那之前，一起玩的人都要用 %2$s。</string>
+    <string name="upd_check">检查更新</string>
+    <string name="upd_check_failed">检查更新失败：%1$s</string>
+    <string name="upd_install">安装 %1$s</string>
+    <string name="upd_installing">正在下载并安装 %1$s…</string>
+    <string name="upd_install_failed">安装失败：%1$s</string>
+    <string name="net_steps_title">怎么一起玩</string>
+    <string name="net_steps">1. 房主在电脑的联机工具里点“创建服务器”开房间。手机不支持 Steam 房间。\n2. 所有人的版本都要是 %1$s。\n3. 房主电脑的防火墙要放行这个端口（UDP）。\n4. 在这里填房主的地址，加入房间。\n5. 点“启动游戏”，再在游戏菜单里开始新游戏。</string>
+    <string name="touch_menu">菜单</string>
+    <string name="touch_slots">点物品栏切换物品</string>
+    <string name="touch_auto_none">自动：没有检测到手柄，会显示。</string>
+    <string name="touch_auto_pad">自动：检测到手柄“%1$s”，不显示。</string>
+    <string name="touch_edit_reset">恢复默认</string>
+    <string name="menu_leave">退出到启动界面…</string>
+    <string name="leave_title">退出到启动界面？</string>
+    <string name="leave_warning">游戏会立刻结束，不保存这一局的进度，游戏设置会保留。想保留进度，请改用游戏暂停菜单里的“保存并退出”。</string>
+    <string name="leave_go">退出</string>
+    <string name="import_warning_launcher">它会替换当前存档，原来的存档会留在存档文件夹里，改名为 save00.backup-日期。</string>
+    <string name="import_done">导入完成。</string>
 </resources>

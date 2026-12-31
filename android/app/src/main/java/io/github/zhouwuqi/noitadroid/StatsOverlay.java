@@ -34,7 +34,7 @@ final class StatsOverlay {
 
     StatsOverlay(Context c, FrameLayout parent, LongSupplier frames) {
         this.frames = frames;
-        prefs = c.getSharedPreferences("overlay", Context.MODE_PRIVATE);
+        prefs = prefs(c);
         view = Ui.text(c, "", 13, Ui.TEXT, true);
         view.setPadding(Ui.dp(c, 10), Ui.dp(c, 3), Ui.dp(c, 10), Ui.dp(c, 3));
         view.setBackground(Ui.rounded(c, 0x99000000, 0, 0));
@@ -60,6 +60,11 @@ final class StatsOverlay {
 
     boolean isOn() {
         return prefs.getBoolean("on", false);
+    }
+
+    /** The setting alone, for the launcher. */
+    static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences("overlay", Context.MODE_PRIVATE);
     }
 
     void setOn(boolean on) {

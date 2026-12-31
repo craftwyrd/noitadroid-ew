@@ -53,7 +53,7 @@ static const char *env(const char *name, const char *dflt) {
 //           pauses the fastest core when its load is low (the Pocket S's cpu7, below 30%), and the kernel won't put
 //           a thread on a paused core only: meanwhile the main thread runs on the kinds in between, until the keeper
 //           can move it back. Allowed on both, it would stay off the fastest core: the scheduler doesn't move it up.
-//           With two kinds of cores, it's big.
+//           With two kinds of cores, it's big (split, fast and boost: one of the fastest cores is the main thread's).
 //   split   as prime, but guest threads take all the other cores, the slowest too.
 //   fast    split, and Sleep(0) spins (MINA4MAC_YIELD=spin): the main thread's job waits keep its core busy, so core
 //           control doesn't pause it and its clock stays up.
@@ -131,6 +131,19 @@ static int cores_sets(int mode, cpu_set_t *main, cpu_set_t *fallback, cpu_set_t 
         if (CAP[i] == hi) CPU_SET(i, &top);
         else if (CAP[i] > lo) CPU_SET(i, &mid);
     }
+    int spread = mode == CORES_SPLIT || mode == CORES_FAST || mode == CORES_BOOST;
+    if (!CPU_COUNT(&mid) && spread) {
+        // Two kinds (the Snapdragon 8 Elite: 6 + 2 prime cores): one of the fastest for the main thread, the guest
+        // threads on all the others, its twins too.
+        int last = 0;
+        for (int i = 0; i < NCONF; i++)
+            if (CPU_ISSET(i, &top)) last = i;
+        CPU_ZERO(main);
+        CPU_SET(last, main);
+        CPU_CLR(last, other);
+        *fallback = top, *guest = *other;
+        return CPU_COUNT(guest) + 1 + (mode == CORES_BOOST);
+    }
     if (mode == CORES_BIG || !CPU_COUNT(&mid)) {
         *main = *fallback = *guest = big;
         return CPU_COUNT(&big);
@@ -139,7 +152,7 @@ static int cores_sets(int mode, cpu_set_t *main, cpu_set_t *fallback, cpu_set_t 
     for (int i = 0; i < NCONF; i++)
         if (!CPU_ISSET(i, &top)) CPU_SET(i, other);
     *main = top, *fallback = big;
-    *guest = mode == CORES_SPLIT || mode == CORES_FAST || mode == CORES_BOOST ? *other : mid;
+    *guest = spread ? *other : mid;
     return CPU_COUNT(guest) + 1 + (mode == CORES_BOOST);
 }
 

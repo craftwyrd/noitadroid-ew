@@ -1,6 +1,5 @@
 package io.github.zhouwuqi.noitadroid;
 
-import android.os.Environment;
 import android.util.Log;
 
 import java.io.File;
@@ -24,8 +23,7 @@ import java.util.zip.ZipOutputStream;
  */
 final class SaveTransfer {
     private static final String TAG = "noitadroid";
-    static final File SAVES = new File(Environment.getExternalStorageDirectory(),
-            "noitadroid/save/AppData/LocalLow/Nolla_Games_Noita");
+    static final File SAVES = new File(GameCheck.home(), "save/AppData/LocalLow/Nolla_Games_Noita");
     private static final File STAGED = new File(SAVES, ".import"), PENDING = new File(SAVES, ".import-pending");
 
     private SaveTransfer() {}
@@ -120,25 +118,28 @@ final class SaveTransfer {
         deleteTree(STAGED);
     }
 
-    /** Before the game starts: swaps a requested import in, keeping save00 as save00.backup-<time>. */
-    static void applyPending() {
-        if (!PENDING.exists()) return;
+    /** Before the game starts: swaps a requested import in, keeping save00 as save00.backup-<time>. False if it couldn't. */
+    static boolean applyPending() {
+        if (!PENDING.exists()) return true;
+        boolean done = true;
         File staged = new File(STAGED, "save00"), save = new File(SAVES, "save00");
         if (staged.isDirectory()) {
             File backup = new File(SAVES, "save00.backup-" + stamp());
             if (save.exists() && !save.renameTo(backup)) {
                 Log.e(TAG, "import: can't move " + save + " to " + backup + "; the import waits");
-                return;
+                return false;
             }
             if (staged.renameTo(save)) {
                 Log.i(TAG, "import: save00 replaced; the old one is " + backup.getName());
             } else {
                 Log.e(TAG, "import: can't move " + staged + " to " + save + "; the old save stays");
                 backup.renameTo(save);
+                done = false;
             }
         }
         PENDING.delete();
         deleteTree(STAGED);
+        return done;
     }
 
     private static long copy(InputStream in, OutputStream out) throws IOException {

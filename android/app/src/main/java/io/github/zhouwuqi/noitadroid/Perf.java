@@ -14,9 +14,10 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * The performance settings, on the in-game menu's Performance page. For now: which cores the game's threads run on
- * (runtime/sched.c's NOITADROID_CORES). They reach the game as "--env NAME=VALUE" when it starts
- * (NoitaActivity.getArguments), and change while it runs too (NoitaActivity.nativeSetCores).
+ * The performance settings, on the in-game menu's Performance page: which cores the game's threads run on
+ * (runtime/sched.c's NOITADROID_CORES), and the picture's resolution (GameSurface). The cores reach the game as
+ * "--env NAME=VALUE" when it starts (NoitaActivity.getArguments), and change while it runs too
+ * (NoitaActivity.nativeSetCores); the resolution is for the next start.
  */
 final class Perf {
     /**
@@ -43,6 +44,18 @@ final class Perf {
         prefs(c).edit().putString("cores", mode).apply();
     }
 
+    /** The resolutions, as the picture's height in pixels; NATIVE is the display's own. */
+    static final int NATIVE = 0;
+    static final int[] HEIGHTS = {NATIVE, 1080, 720};
+
+    static int height(Context c) {
+        return prefs(c).getInt("height", NATIVE);
+    }
+
+    static void setHeight(Context c, int height) {
+        prefs(c).edit().putInt("height", height).apply();
+    }
+
     /** What the game reads at its start. */
     static List<String> env(Context c) {
         return Collections.singletonList("NOITADROID_CORES=" + cores(c));
@@ -67,10 +80,10 @@ final class Perf {
                 : new ArrayList<>(kinds.values());
     }
 
-    /** The modes for this device: split and boost need a fastest kind of core, and more than two kinds. */
+    /** The modes for this device: split and boost need a faster kind of core. */
     static List<String> modes() {
         List<String> m = new ArrayList<>(Collections.singletonList(SYSTEM));
-        if (coreKinds().size() >= 3) {
+        if (coreKinds().size() >= 2) {
             m.add(SPLIT);
             m.add(BOOST);
         }

@@ -1,5 +1,6 @@
 package io.github.zhouwuqi.noitadroid;
 
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
@@ -7,6 +8,7 @@ import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Process;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -14,6 +16,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLSurface;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -39,8 +42,17 @@ public class NoitaActivity extends SDLActivity implements GameDrawer.Host {
     /** Holds the game (or lets it go), after it has shown afterFrames more frames. */
     static native void nativeHold(boolean on, int afterFrames);
 
+    /**
+     * Has the game write its options (config.xml), which it otherwise does only when it quits by itself; waits up to
+     * timeoutMs for its next frame. Not on the game's thread.
+     */
+    static native boolean nativeSaveConfig(int timeoutMs);
+
     /** Moves the game's threads to the cores of a Perf mode (runtime/sched.c). */
     static native void nativeSetCores(String mode);
+
+    /** Whether the game is up in this process, and whether it ever was: it can't start twice in one (SDL_main). */
+    static boolean running, started;
 
     private PadMap pad;
     private GameDrawer drawer;
@@ -56,6 +68,7 @@ public class NoitaActivity extends SDLActivity implements GameDrawer.Host {
             Log.i(TAG, "no FMOD Java runtime: " + e);
         }
         super.onCreate(savedInstanceState);
+        running = started = true;
         if (mBrokenLibraries || mLayout == null) return;  // SDL shows its error instead of the game
 
         FrameLayout overlays = new FrameLayout(this);  // over the game's surface; lets touches through
@@ -63,11 +76,13 @@ public class NoitaActivity extends SDLActivity implements GameDrawer.Host {
                 ViewGroup.LayoutParams.MATCH_PARENT));
         pad = new PadMap(this);
         TouchControls controls = new TouchControls(this);
-        touch = new TouchOverlay(this, controls);
+        touch = new TouchOverlay(this, controls, true);
+        touch.setMouseScale(((GameSurface) mSurface)::scale);
         overlays.addView(touch, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         StatsOverlay stats = new StatsOverlay(this, overlays, NoitaActivity::nativeFrames);
         drawer = new GameDrawer(this, overlays, this, pad, stats, controls, touch);
+        touch.setOnMenu(drawer::open);
         // Gesture navigation's back swipe starts at the same edge: keep it off the middle of the left edge (Android
         // grants an app at most 200 dp of each edge), so a swipe there opens the menu.
         mLayout.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -79,8 +94,14 @@ public class NoitaActivity extends SDLActivity implements GameDrawer.Host {
     }
 
     @Override
+    protected SDLSurface createSDLSurface(Context c) {
+        return new GameSurface(c);
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
+        running = false;
         try {
             Class.forName("org.fmod.FMOD").getMethod("close").invoke(null);
         } catch (ReflectiveOperationException ignored) {
@@ -102,12 +123,13 @@ public class NoitaActivity extends SDLActivity implements GameDrawer.Host {
         return super.dispatchKeyEvent(pad != null ? pad.apply(event) : event);
     }
 
-    // The menu holds the game at a frame's end; while the app is in the background SDL pauses it its own way, in its
+    // An export holds the game at a frame's end; while the app is in the background SDL pauses it its own way, in its
     // event loop, which the game must reach: the hold lifts meanwhile and comes back with the app.
     @Override
     protected void onPause() {
         if (touch != null) touch.releaseAll();
         if (held) nativeHold(false, 0);
+        saveConfig();  // the app may be swiped away from here
         super.onPause();
     }
 
@@ -138,8 +160,27 @@ public class NoitaActivity extends SDLActivity implements GameDrawer.Host {
     }
 
     @Override
-    public void restart() {
-        startActivity(new Intent(this, RestartActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    public void restart(boolean intoGame) {
+        hold(true);
+        saveConfig();  // the game goes on to its next frame's end after that, and stays there
+        long frames = nativeFrames();
+        for (long until = SystemClock.uptimeMillis() + 300; SystemClock.uptimeMillis() < until; SystemClock.sleep(5)) {
+            if (nativeFrames() != frames) break;
+        }
+        end(intoGame);
+    }
+
+    private void saveConfig() {
+        try {
+            if (running && !nativeSaveConfig(800)) Log.w(TAG, "config.xml not saved: the game shows no frames");
+        } catch (UnsatisfiedLinkError e) {  // no game library, or one built before this existed
+            Log.w(TAG, "nativeSaveConfig: " + e);
+        }
+    }
+
+    private void end(boolean intoGame) {
+        startActivity(new Intent(this, RestartActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(SetupActivity.START, intoGame));
         Process.killProcess(Process.myPid());  // held at a frame's end: the game isn't writing its save
     }
 
@@ -153,7 +194,7 @@ public class NoitaActivity extends SDLActivity implements GameDrawer.Host {
         List<String> args = words(cmd);
         if (!args.isEmpty()) args.remove(0);
         relaunchPrefs().edit().putString(RELAUNCH_ARGS, String.join(" ", args)).commit();  // before this process ends
-        restart();
+        end(true);  // the game has quit, so it has written its options
     }
 
     private SharedPreferences relaunchPrefs() {
@@ -240,7 +281,7 @@ public class NoitaActivity extends SDLActivity implements GameDrawer.Host {
 
     /**
      * runtime/android_main.c reads "--home" (shared storage: saves, the log), "--game" (the game folder, GameCheck),
-     * "--fmod-dir" (FMOD's libraries: the APK's, or the imported ones) and "--env NAME=VALUE" (the Perf settings).
+     * "--fmod-dir" (FMOD's libraries: the APK's, or the imported ones) and "--env NAME=VALUE" (the Perf settings, the Online address).
      * A debuggable build also takes more from its intent, for benchmarks over adb (tools/android/perfbench.sh):
      * "noitadroid.env" (NAME=VALUE ..., after the settings, so it wins) and "noitadroid.args" (the game's own).
      * The game's own arguments also come from its relaunch, once.
@@ -252,6 +293,9 @@ public class NoitaActivity extends SDLActivity implements GameDrawer.Host {
                 "--game", GameCheck.gameDir(this).getPath(),
                 "--fmod-dir", fmod != null ? fmod.getPath() : getApplicationInfo().nativeLibraryDir));
         for (String e : Perf.env(this)) args.addAll(Arrays.asList("--env", e));
+        String size = ((GameSurface) mSurface).displaySize();
+        if (size != null) args.addAll(Arrays.asList("--env", "NOITADROID_SIZE=" + size));
+        for (String e : Online.env(this)) args.addAll(Arrays.asList("--env", e));
         SharedPreferences relaunch = relaunchPrefs();
         List<String> own = words(relaunch.getString(RELAUNCH_ARGS, null));
         relaunch.edit().clear().commit();

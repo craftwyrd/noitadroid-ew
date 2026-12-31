@@ -14,6 +14,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -36,6 +37,8 @@ import java.util.function.Consumer;
  * A finger anywhere else is the game's mouse, for the menus, the inventory and pointing at things, with or without the
  * controls. It moves the mouse first and presses a moment later (MOUSE_HOVER_MS), as a real mouse does: the game's
  * interface picks up what it was over the frame before, so a press in the frame of the move wouldn't drag a spell.
+ *
+ * A touch on one of the game's item slots, at the top left, is that item's number key.
  *
  * NoitaActivity gives it the game's touches (onGameTouch) ahead of the views. In the layout editor (setEditing) the
  * game is held, and it takes touches as a view: one finger drags a control.
@@ -60,6 +63,9 @@ final class TouchOverlay extends View {
             RING_DIM = 0xFFA08A5C, ICON_PRESSED = 0xFF2A1638, STICK_FILL = 0x661A1222;
 
     private final TouchControls controls;
+    private final boolean inGame;
+    private java.util.function.Supplier<Float> mouseScale = () -> 1f;
+    private Runnable onMenu;
     private final InputManager input;
     private final Paint paint = new Paint();
     private final Paint frame = new Paint();
@@ -92,9 +98,11 @@ final class TouchOverlay extends View {
     private float dragX, dragY;
     private Consumer<Control> onSelect;
 
-    TouchOverlay(Context c, TouchControls controls) {
+    /** inGame: false in the launcher, whose layout editor has no game behind it. */
+    TouchOverlay(Context c, TouchControls controls, boolean inGame) {
         super(c);
         this.controls = controls;
+        this.inGame = inGame;
         input = (InputManager) c.getSystemService(Context.INPUT_SERVICE);
         devices = new InputManager.InputDeviceListener() {
             @Override
@@ -127,21 +135,30 @@ final class TouchOverlay extends View {
         return active;
     }
 
-    private static boolean gamepadConnected() {
+    /** What the menu button does. */
+    void setOnMenu(Runnable r) {
+        onMenu = r;
+    }
+
+    /**
+     * The name of a gamepad that's connected, or null. It must have a stick and an A button: phones have parts, such as
+     * fingerprint readers, that call themselves gamepads and aren't.
+     */
+    static String gamepad() {
         for (int id : InputDevice.getDeviceIds()) {
             InputDevice d = InputDevice.getDevice(id);
-            if (d == null || d.isVirtual()) continue;
-            int s = d.getSources();
-            if ((s & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
-                    || (s & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) return true;
+            if (d == null || d.isVirtual() || !d.supportsSource(InputDevice.SOURCE_JOYSTICK)) continue;
+            if (d.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK) != null
+                    && d.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_JOYSTICK) != null
+                    && d.hasKeys(KeyEvent.KEYCODE_BUTTON_A)[0]) return d.getName();
         }
-        return false;
+        return null;
     }
 
     /** After a change of settings or of the gamepads connected. */
     void refresh() {
         int mode = controls.mode();
-        active = mode == TouchControls.ON || (mode == TouchControls.AUTO && !gamepadConnected());
+        active = inGame && (mode == TouchControls.ON || (mode == TouchControls.AUTO && gamepad() == null));
         removeCallbacks(poll);
         if (active) {
             attachPad();
@@ -247,6 +264,11 @@ final class TouchOverlay extends View {
             press(k);
             if (k.isStick()) moveStick(k, x, y);
             invalidate();
+        } else if (active && controls.slots() && screen == GameState.Screen.PLAY && slot(x, y) >= 0) {
+            int key = KeyEvent.KEYCODE_1 + slot(x, y);  // the game's default keys for them
+            SDLActivity.onNativeKeyDown(key);
+            postDelayed(() -> SDLActivity.onNativeKeyUp(key), MIN_PRESS_MS);
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         } else if (mouseFinger < 0) {
             endMouse();  // the last tap's, if it's still under way
             mouseFinger = id;
@@ -270,17 +292,28 @@ final class TouchOverlay extends View {
             if (mouseDown) postDelayed(mouseRelease, Math.max(0, mouseDownAt + MIN_PRESS_MS - SystemClock.uptimeMillis()));
             // else the press to come sees that the finger has gone
         } else if (held[id] != null) {
-            release(held[id]);
+            Control k = held[id];
+            release(k);
             held[id] = null;
             invalidate();
+            if (k.kind == Kind.MENU && onMenu != null) {
+                releaseAll();  // the menu gets the other fingers' touches from here on
+                onMenu.run();
+            }
         }
     }
 
+    /** The game's pixels per pixel of this view (GameSurface). */
+    void setMouseScale(java.util.function.Supplier<Float> scale) {
+        mouseScale = scale;
+    }
+
     private void moveMouse(float x, float y) {
-        mouseX = x;
-        mouseY = y;
+        float scale = mouseScale.get();
+        mouseX = x * scale;
+        mouseY = y * scale;
         SDLActivity.onNativeMouse(mouseDown ? MotionEvent.BUTTON_PRIMARY : 0,
-                mouseDown ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_HOVER_MOVE, x, y, false);
+                mouseDown ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_HOVER_MOVE, mouseX, mouseY, false);
     }
 
     private void mousePress() {
@@ -314,7 +347,7 @@ final class TouchOverlay extends View {
         }
         pressedAt.put(k, SystemClock.uptimeMillis());
         if (k.kind == Kind.FLY) setFlying(stickFlies, true);
-        else SDLControllerManager.onNativePadDown(PAD, k.code);
+        else if (k.kind != Kind.MENU) SDLControllerManager.onNativePadDown(PAD, k.code);
         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
     }
 
@@ -332,6 +365,8 @@ final class TouchOverlay extends View {
                 trigger(AXIS_RT, false);
                 knobs.remove(k);
                 break;
+            case MENU:
+                break;  // up() opens it
             default:
                 Runnable up = () -> {
                     letGo.remove(k);
@@ -471,6 +506,18 @@ final class TouchOverlay extends View {
 
     private float sizePx(Control k) {
         return Ui.dp(getContext(), k.sizeDp) * k.scale * controls.size();
+    }
+
+    /**
+     * Which of the game's eight item slots is at a place, or -1. The game's picture is 640x360 units, centred between
+     * black bars on a wider screen, and the slots are 20 units wide from 20 in; the touch may be anywhere above or a
+     * little below them, as they're small.
+     */
+    private int slot(float x, float y) {
+        float unit = Math.min(getHeight() / 360f, getWidth() / 640f);
+        int i = (int) Math.floor(((x - getWidth() / 2f) / unit + 320 - 20) / 20);
+        y -= (getHeight() - 360 * unit) / 2;
+        return y < 56 * unit && i >= 0 && i < 8 ? i : -1;
     }
 
     private Control hit(float x, float y) {

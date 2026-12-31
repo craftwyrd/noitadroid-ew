@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>noitadroid 启动界面与触控布局预览</title>
+<style>
+:root{--bg:#0e0c12;--rail:#141119;--card:#1b1822;--btn:#2a2533;--line:#2f2939;--text:#f4efe6;--dim:#b3adbf;--acc:#ffcf66;--good:#7bd88f;--bad:#ff6b5a}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+body{background:#d9d5cd;color:#24202b;font:15px/1.6 system-ui,"Noto Sans SC","Microsoft YaHei",sans-serif;padding:20px 16px 48px}
+main{max-width:1240px;margin:0 auto}
+h1{font-size:20px;margin-bottom:10px}
+.bar{display:flex;flex-wrap:wrap;gap:8px 20px;margin-bottom:14px;align-items:center}
+.bar>div{display:flex;align-items:center;gap:6px}.bar span{font-size:13px;color:#5d5668}
+.bar button{font:inherit;font-size:14px;padding:5px 12px;border:1px solid #a49dac;background:#f3f0ea;border-radius:6px;cursor:pointer;color:inherit}
+.bar button[aria-pressed=true]{background:#2a2136;color:#fff;border-color:#2a2136}
+#fit{position:relative;overflow:hidden;border-radius:18px;background:#000}
+#phone{position:absolute;left:0;top:0;width:915px;height:412px;transform-origin:0 0;background:var(--bg);color:var(--text);overflow:hidden;font-size:14px;line-height:1.45;user-select:none}
+#phone button,#phone input{font:inherit;color:inherit}
+#phone button{cursor:pointer;border:0;background:var(--btn);border-radius:10px;min-height:44px;padding:0 16px}
+#phone button:disabled{opacity:.4;cursor:default}
+#phone button:focus-visible,.bar button:focus-visible,#phone input:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+/* launcher */
+#launch{position:absolute;inset:0;display:grid;grid-template:1fr 64px/148px 1fr}
+.rail{grid-row:1/3;background:var(--rail);padding:16px 10px 10px 20px;display:flex;flex-direction:column;gap:4px}
+.rail b{color:var(--acc);font-size:18px;padding:0 10px 12px}
+#phone .rail button{display:flex;align-items:center;gap:12px;min-height:52px;background:none;text-align:left;padding:0 10px;color:var(--dim)}
+#phone .rail button[aria-current=page]{background:var(--btn);color:var(--text);font-weight:600}
+.rail canvas{width:26px;height:26px;image-rendering:pixelated}
+.page{padding:14px 24px 0 20px;overflow:hidden;min-height:0;display:flex;flex-direction:column}
+.head{display:flex;align-items:center;justify-content:space-between;height:44px;margin-bottom:8px;flex:none}
+.head h2{font-size:19px}
+.foot{border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 24px 0 20px}
+.foot p{color:var(--dim);font-size:13px;min-width:0}.foot p b{display:block;color:var(--text);font-size:14px}
+#phone #go{background:var(--acc);color:#2a1638;font-weight:700;font-size:17px;min-width:208px;min-height:48px;border-radius:8px;box-shadow:inset 0 -4px #f2963a;flex:none}
+#phone #go.fix{background:var(--btn);color:var(--text);box-shadow:none}
+.two{display:grid;grid-template-columns:1fr 268px;gap:14px;flex:1;min-height:0}
+.list{overflow:auto;display:flex;flex-direction:column;gap:6px;padding-bottom:10px;scrollbar-width:none}
+.row{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:10px;min-height:58px;padding:6px 12px 6px 14px;cursor:pointer;border:1.5px solid transparent;flex:none}
+.row.sel{border-color:#6a5f7b}.row>div:first-of-type{flex:1;min-width:0}
+.row b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row small,.dim{color:var(--dim);font-size:12.5px}
+.row small.bad,.bad{color:var(--bad)}.good{color:var(--good)}
+#phone .sw{width:50px;min-width:50px;min-height:44px;background:none;padding:0;position:relative}
+.sw:before{content:"";position:absolute;left:2px;top:9px;width:46px;height:26px;border-radius:13px;background:#443c51}
+.sw:after{content:"";position:absolute;left:5px;top:12px;width:20px;height:20px;border-radius:50%;background:#cfc8d8}
+.sw[aria-checked=true]:before{background:var(--acc)}.sw[aria-checked=true]:after{left:25px;background:#2a1638}
+.pane{background:var(--card);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:8px;margin-bottom:12px;overflow:auto;scrollbar-width:none}
+.pane h3{font-size:16px}.pane .acts{display:flex;gap:8px;margin-top:auto}.pane .acts button{flex:1;padding:0 6px}
+.seg{display:inline-flex;background:var(--card);border-radius:10px;padding:3px}
+#phone .seg button{background:none;min-height:38px;border-radius:8px;color:var(--dim);padding:0 18px}
+#phone .seg button[aria-pressed=true]{background:#453b55;color:var(--text);font-weight:600}
+label.f{display:block;font-size:13px;color:var(--dim)}
+#phone input{display:block;width:100%;height:44px;background:#0e0c12;border:1px solid #4b4259;border-radius:8px;padding:0 12px;margin-top:4px;font-size:16px;user-select:text}
+ol{padding-left:20px;font-size:13px;color:var(--dim)}ol li+li{margin-top:5px}
+.line{display:flex;gap:10px;align-items:flex-end}.line label{flex:1}
+.step{display:flex;align-items:center;gap:8px}.step span{flex:1}.step button{width:44px;padding:0!important;font-size:18px!important}
+.mini{position:relative;border-radius:8px;overflow:hidden;background:#26313f;aspect-ratio:915/412;cursor:pointer}
+.mini i{position:absolute;border-radius:50%;border:1.5px solid var(--acc);background:#1a122299;transform:translate(-50%,-50%)}
+/* game */
+#game{position:absolute;inset:0;touch-action:none}#scene{position:absolute;inset:0;width:915px;height:412px;image-rendering:pixelated}
+.ctl{position:absolute;transform:translate(-50%,-50%);touch-action:none;cursor:pointer}
+.ctl canvas{display:block;image-rendering:pixelated;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
+.ctl.pick{outline:2px solid var(--acc)}
+.say{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#141119e6;padding:6px 14px;border-radius:8px;font-size:13px;white-space:nowrap}
+.edit{position:absolute;top:72px;left:50%;transform:translateX(-50%);background:#141119f2;border-radius:10px;padding:6px 6px 6px 16px;display:flex;gap:6px;align-items:center;white-space:nowrap;z-index:3}
+.edit.low{top:auto;bottom:6px}
+.slot{position:absolute;top:0;height:64px;width:23px;cursor:pointer}
+#drawer{position:absolute;inset:0;background:#0009;z-index:4}#drawer>div{width:330px;height:100%;background:#141119;padding:16px 20px;display:flex;flex-direction:column;gap:7px}
+#drawer h3{color:var(--acc)}#drawer button{text-align:left}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:8px 36px;margin-top:22px}
+.notes h2{font-size:16px;margin-bottom:4px}.notes li{margin-bottom:5px}.notes ul{padding-left:18px}
+</style></head><body><main>
+<h1>noitadroid：启动界面与触控布局</h1>
+<div class="bar" id="bar"></div>
+<div id="fit"><div id="phone">
+<div id="launch"><nav class="rail" id="rail"></nav><section class="page" id="page"></section><footer class="foot"><p id="sum"></p><button id="go"></button></footer></div>
+<div id="game" hidden><canvas id="scene"></canvas><div id="ctls"></div><div class="say" id="say"></div><div class="edit" id="edit"></div>
+<div id="drawer" hidden><div><h3>游戏已暂停</h3><button>触控按键设置…</button><button>性能设置…</button><button>FPS 和温度：关</button><button id="back">退出游戏，回到启动界面</button><button id="resume" style="margin-top:auto">回到游戏</button></div></div></div>
+</div></div>
+<div class="notes"><section><h2>启动界面</h2><ul>
+<li>启动按钮固定在右下角，每一页都在，旁边写着这次会怎么启动。</li>
+<li>联机开关会一起管 quant.ew，不用去 Mod 页再开一次。</li>
+<li>游戏文件不全时，启动按钮变成“去处理”。</li>
+<li>Mod 名称除 quant.ew 外都是示例。</li></ul></section>
+<section><h2>触控布局</h2><ul>
+<li>踢、投掷、互动沿右摇杆排成一圈，离拇指中心从约 163 dp 缩到 122 dp。</li>
+<li>切换物品在左摇杆正上方，尺寸从 44 加到 50 dp。</li>
+<li>菜单、背包、暂停放在顶部，避开左上物品栏和右上血条。</li>
+<li>点左上物品栏的格子可直接切到那件物品（新增）。</li></ul></section></div>
+</main><script>
+const I={"KICK": ["...#####.....", "...#####.....", "...#####.....", "...#####.....", "...#####.....", "...######....", "...########..", "...##########", "...##########", "...##########", "...##.....###"], "INTERACT": ["....##.....", "....##.....", "....##.....", "....##.##..", "....#######", ".##.#######", ".##########", "..#########", "...########", "....#######", ".....#####."], "THROW": [".......###...", ".......###...", "......#####..", ".......#.#...", "##.....#.#...", "......#...#..", ".###.#.....#.", ".....#.###.#.", "##...#######.", "......#####.."], "BAG": ["....#####....", "...##...##...", "...##...##...", ".###########.", ".###########.", ".###.....###.", ".###.###.###.", ".###.....###.", ".###########.", ".###########.", ".###########."], "PREV": [".....##..", "....##...", "...##....", "..##.....", ".##......", "..##.....", "...##....", "....##...", ".....##.."], "NEXT": ["..##.....", "...##....", "....##...", ".....##..", "......##.", ".....##..", "....##...", "...##....", "..##....."], "PAUSE": ["###..###", "###..###", "###..###", "###..###", "###..###", "###..###", "###..###", "###..###", "###..###"], "FLY": ["......#......", ".....###.....", "....##.##....", "...##...##...", "..##..#..##..", ".....###.....", "....##.##....", "...##...##...", "..##.....##.."], "AIM": [".....#.....", ".....#.....", "...#####...", "..#..#..#..", "..#.....#..", "###.....###", "..#.....#..", "..#..#..#..", "...#####...", ".....#.....", ".....#....."], "MENU": ["#########", "#########", ".........", ".........", "#########", "#########", ".........", ".........", "#########", "#########"], "MOD": ["....###....", "...#####...", "....###....", "##########.", "###########", "###########", "##########.", "###########", "####...####", "####...####", "####...####"], "NET": [".##.....##.", ".##.....##.", "####...####", "####...####", "####...####", "...........", "..#.....#..", "..#######..", ".....#.....", ".....#....."], "PAD": ["..#######..", ".#########.", "##.#####.##", "#...###.#.#", "##.#####.##", "###########", "####...####", "###.....###", ".#.......#."], "GEAR": ["....###....", ".##.###.##.", ".#########.", "..###.###..", "####...####", "###.....###", "####...####", "..###.###..", ".#########.", ".##.###.##.", "....###...."]};
+Object.assign(I,{
+MENU:["#########","#########",".........",".........","#########","#########",".........",".........","#########","#########"],
+MOD:["....###....","...#####...","....###....","##########.","###########","###########","##########.","###########","####...####","####...####","####...####"],
+NET:[".##.....##.",".##.....##.","####...####","####...####","####...####","...........","..#.....#..","..#######..",".....#.....",".....#....."],
+PAD:["..#######..",".#########.","##.#####.##","#...###.#.#","##.#####.##","###########","####...####","###.....###",".#.......#."],
+GEAR:["....###....",".##.###.##.",".#########.","..###.###..","####...####","###.....###","####...####","..###.###..",".#########.",".##.###.##.","....###...."]});
+const RAMP=['#FFF4C4','#FFDD73','#FFB443','#FF8A3A','#F2603F'],$=s=>document.querySelector(s);
+const H=Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+const S={view:H.view||'launch',tab:H.tab||'mod',ready:H.ready!=='0',net:H.net==='1',stage:H.stage||'pc',layout:H.layout||'new',edit:H.edit==='1',sel:0,test:0,touch:0,size:100,op:70,room:0,pick:null,drawer:H.drawer==='1'};
+const mods=[{n:"Quant's Entangled Worlds",d:'quant.ew',ew:1,t:'联机 mod。',dll:'3 个 DLL 都已编译进 App。',full:1},
+{n:'示例：开局装备',d:'starting_items',on:1,t:'纯 Lua 的 mod，可以直接用。'},
+{n:'示例：更多法术',d:'more_spells',on:1,t:'纯 Lua 的 mod，可以直接用。'},
+{n:'示例：另一个联机 mod',d:'other_online',bad:1,t:'带有没编译进 App 的 DLL，开启后会加载失败，所以不能打开。'},
+{n:'示例：显示伤害数字',d:'damage_text',t:'纯 Lua 的 mod，可以直接用。',full:1}];
+// id,kind,icon,name,x,y,size(dp)
+const L={now:[['move','M',0,'移动和飞行',.125,.70,124],['aim','A','AIM','瞄准和开火',.875,.70,124],['kick','B','KICK','踢',.715,.86,54],['throw','B','THROW','投掷',.695,.62,54],['interact','B','INTERACT','互动',.755,.40,54],['bag','B','BAG','背包',.845,.31,54],['prev','B','PREV','上一个物品',.06,.33,44],['next','B','NEXT','下一个物品',.135,.33,44],['pause','B','PAUSE','暂停',.74,.09,44]],
+new:[['move','M',0,'移动和飞行',.129,.704,132],['aim','A','AIM','瞄准和开火',.871,.704,132],['kick','B','KICK','踢',.746,.805,58],['throw','B','THROW','投掷',.746,.602,58],['interact','B','INTERACT','互动',.804,.447,58],['prev','B','PREV','上一个物品',.085,.42,50],['next','B','NEXT','下一个物品',.173,.42,50],['menu','B','MENU','菜单',.652,.095,44],['bag','B','BAG','背包',.709,.095,44],['pause','B','PAUSE','暂停',.766,.095,44]]};
+const def=JSON.stringify(L.new);
+function px(n,f){const c=document.createElement('canvas');c.width=c.height=n;f(c.getContext('2d'),n);return c}
+function disc(g,n,ring,fill){for(let y=0;y<n;y++)for(let x=0;x<n;x++){const d=Math.hypot(x+.5-n/2,y+.5-n/2),r=n/2;if(d>r)continue;g.fillStyle=d>r-1?'#140B1E':d>r-2?ring:fill;g.fillRect(x,y,1,1)}}
+function icon(g,n,a,col,k=.62){const h=a.length,w=a[0].length,s=Math.max(1,Math.round(n*k/Math.max(w,h))),x0=(n-w*s)>>1,y0=(n-h*s)>>1;a.forEach((r,j)=>{g.fillStyle=col||RAMP[Math.min(j*4/h|0,4)];[...r].forEach((c,i)=>{if(c=='#')g.fillRect(x0+i*s,y0+j*s,s,s)})})}
+function sprite(c,down){const st=c[1]!='B';return px(Math.round(c[6]*S.size/100/1.25),(g,n)=>{disc(g,n,st&&!down?'#A08A5C':'#FFDD73',st?'rgba(26,18,34,.4)':down?'#FF8A3A':'rgba(26,18,34,.69)');
+ if(c[1]=='A')for(let y=0;y<n;y++)for(let x=0;x<n;x++){const a=x+.5-n/2,b=y+.5-n/2;if(Math.abs(Math.hypot(a,b)-n/2*.55)<=.5&&!(((Math.atan2(b,a)+Math.PI)/(Math.PI/12)|0)%2)){g.fillStyle=down?RAMP[4]:'#A08A5C';g.fillRect(x,y,1,1)}}
+ if(c[1]=='M'){g.fillStyle=RAMP[1];const z=Math.max(2,n/14|0),at=(n>>1)-3-z;for(let a=0;a<4;a++)for(let i=0;i<z*2;i++){const l=i-z,k=-at+Math.abs(l);for(let t=0;t<2;t++){const p=[[l,k+t],[-k-t,l],[l,-k-t],[k+t,l]][a];g.fillRect((n>>1)+p[0],(n>>1)+p[1],1,1)}}}
+ if(c[1]=='B')icon(g,n,I[c[2]],down?'#2A1638':0)})}
+function knob(c,down){return px(Math.round(c[6]*S.size/100/1.25)*2/5|1,(g,n)=>{disc(g,n,'#FFDD73',down?'#FF8A3A':'rgba(26,18,34,.69)');if(c[2])icon(g,n,I[c[2]],down?'#2A1638':0)})}
+const show=(c,k)=>{c.style.width=c.width*1.25+'px';c.style.height=c.height*1.25+'px';return c};
+function scene(){const c=$('#scene'),w=c.width=366,h=c.height=165,g=c.getContext('2d');let s=7;const R=()=>(s=s*16807%2147483647)/2147483647;
+ g.fillStyle='#223247';g.fillRect(0,0,w,h);g.fillStyle='#2d435c';for(let x=0;x<w;x++)g.fillRect(x,70+Math.round(14*Math.sin(x/31)+6*Math.sin(x/9)),1,h);
+ for(let x=0;x<w;x++){const y=Math.round(116+9*Math.sin(x/47)+3*Math.sin(x/11));g.fillStyle='#15121c';g.fillRect(x,y,1,h);g.fillStyle='#4a6b3a';g.fillRect(x,y,1,1+R()*2);if(x>270){g.fillStyle='#15121c';g.fillRect(x,0,1,(x-270)*.42+4*Math.sin(x/5))}}
+ g.fillStyle='#292333';for(let i=0;i<500;i++){const x=R()*w|0,y=128+R()*40|0;g.fillRect(x,y,2,1)}
+ g.fillStyle='#8a4f9e';g.fillRect(180,107,5,8);g.fillStyle='#d9b26a';g.fillRect(181,104,3,3);
+ g.fillStyle='#fff';g.fillRect(214,96,7,1);g.fillRect(217,93,1,7);
+ for(let i=0;i<8;i++){const x=45.8+i*9.16;g.fillStyle=i==0?'#d8c48c':'#4d5661';g.fillRect(x,10,8,8);g.fillStyle='#262b33';g.fillRect(x+1,11,6,6);if(i<2||i==4){g.fillStyle=['#c9c1e8','#a35bd0','','','#d2433a'][i];g.fillRect(x+2,13,4,2)}}
+ [['#5bbf3a',34],['#e0a13c',30],['#3f8fd6',34]].forEach(([k,l],i)=>{g.fillStyle='#111';g.fillRect(291,9+i*4,20,3);g.fillStyle=k;g.fillRect(292,10+i*4,l*.53,1);if(!i){g.fillStyle='#000';g.fillRect(0,0,36.6,h);g.fillRect(329.4,0,37,h)}})}
+function say(t){$('#say').textContent=t}
+function game(){const box=$('#ctls');box.innerHTML='';const list=L[S.layout];scene();
+ if(S.layout=='new'&&!S.edit)for(let i=0;i<8;i++){const d=document.createElement('div');d.className='slot';d.style.left=114.4+i*22.9+'px';d.title='第 '+(i+1)+' 格';d.onclick=()=>say('切到第 '+(i+1)+' 格物品');box.append(d)}
+ list.forEach(c=>{const e=document.createElement('div'),z=c[6]*S.size/100;e.className='ctl'+(S.edit&&S.pick==c?' pick':'');e.style.cssText=`left:${c[4]*915}px;top:${c[5]*412}px;width:${z}px;height:${z}px;opacity:${S.op/100}`;e.title=c[3];
+ let kx=0,ky=0;const draw=d=>{e.replaceChildren(show(sprite(c,d)));if(c[1]!='B'){const k=show(knob(c,d));k.style.marginLeft=kx*z*.35+'px';k.style.marginTop=ky*z*.35+'px';e.append(k)}};draw(false);
+ const at=ev=>{const r=$('#phone').getBoundingClientRect(),q=r.width/915;return[(ev.clientX-r.left)/q,(ev.clientY-r.top)/q]};let off;
+ const mv=ev=>{const[x,y]=at(ev);if(S.edit){c[4]=Math.max(z/2,Math.min(915-z/2,x+off[0]))/915;c[5]=Math.max(z/2,Math.min(412-z/2,y+off[1]))/412;e.style.left=c[4]*915+'px';e.style.top=c[5]*412+'px';return}
+  if(c[1]=='B')return;kx=(x-c[4]*915)/(z/2);ky=(y-c[5]*412)/(z/2);const m=Math.hypot(kx,ky);if(m>1){kx/=m;ky/=m}draw(true);
+  say(c[1]=='M'?([Math.abs(kx)>=.25?(kx<0?'向左走':'向右走'):'',ky<-.5?'飞行':ky>.75?'向下 / 喝':''].filter(Boolean).join(' + ')||'站着'):(m>=.55?'瞄准并开火':m>=.15?'只瞄准，推过虚线圈开火':'松开'))};
+ e.onpointerdown=ev=>{e.setPointerCapture(ev.pointerId);const[x,y]=at(ev);off=[c[4]*915-x,c[5]*412-y];if(S.edit){S.pick=c;document.querySelectorAll('.ctl').forEach(q=>q.classList.toggle('pick',q==e));bar2();e.onpointermove=mv;return}
+  draw(true);say(c[3]);e.onpointermove=mv;mv(ev)};
+ e.onpointerup=e.onpointercancel=()=>{e.onpointermove=null;if(S.edit){bar2();return}kx=ky=0;draw(false);if(c[0]=='menu'){S.drawer=true;render()}};
+ box.append(e)});$('#say').hidden=S.edit;say('按住摇杆或按键试试');bar2();$('#drawer').hidden=!S.drawer}
+function bar2(){const b=$('#edit');b.hidden=!S.edit;if(!S.edit)return;const c=S.pick;b.className='edit'+(c&&c[5]<.34?' low':'');b.innerHTML=(c?`<b>${c[3]}　${Math.round(c[6])} dp</b><button data-z="-4" aria-label="缩小">−</button><button data-z="4" aria-label="放大">+</button>`:'<span>拖动按键摆放，点一下调大小</span>')+'<button data-r>恢复默认</button><button data-ok style="background:var(--acc);color:#2a1638;font-weight:700">完成</button>';
+ b.onclick=e=>{const t=e.target.dataset;if(t.z){c[6]=Math.max(36,Math.min(180,c[6]+ +t.z));game()}else if('r'in t){L.new=JSON.parse(def);S.pick=null;game()}else if('ok'in t){S.edit=false;S.pick=null;S.view='launch';S.tab='touch';render()}}}
+const sw=(on,k,dis,n)=>`<button class="sw" role="switch" aria-label="${n}" aria-checked="${!!on}" ${dis?'disabled':''} data-sw="${k}"></button>`;
+const seg=(a,v,k)=>`<div class="seg">${a.map((x,i)=>`<button data-seg="${k}" data-v="${i}" aria-pressed="${v==i}">${x}</button>`).join('')}</div>`;
+const P={
+mod(){const m=mods[S.sel];return`<div class="head"><h2>Mod</h2><button>从 zip 导入</button></div><div class="two"><div class="list">${mods.map((x,i)=>`<div class="row ${i==S.sel?'sel':''}" data-row="${i}"><div><b>${x.n}</b><small class="${x.bad?'bad':''}">${x.bad?'DLL 不受支持':x.ew?'跟随联机开关':x.full?'需要完整权限':x.d}</small></div>${sw(x.ew?S.net:x.on,i,x.bad||x.ew,x.n)}</div>`).join('')}</div>
+<div class="pane"><h3>${m.n}</h3><p class="dim">mods/${m.d}</p><p>${m.t}</p>${m.dll?`<p class="good">${m.dll}</p>`:''}${m.full?'<p class="dim">需要完整权限：能读写手机上的文件，只开启信得过的。</p>':''}<div class="acts"><button ${S.sel?'':'disabled'} data-mv="-1">上移</button><button ${S.sel<mods.length-1?'':'disabled'} data-mv="1">下移</button><button class="bad">删除</button></div></div></div>`},
+net(){const top=`<div class="head"><h2>联机</h2>${seg(['单人','联机'],+S.net,'net')}</div>`;if(!S.net)return top+'<div class="pane" style="max-width:460px"><h3>这次一个人玩</h3><p class="dim">切到“联机”后填写连接信息，启动时会自动开启 quant.ew。</p></div>';
+ if(S.stage=='pc')return top+`<div class="two" style="grid-template-columns:1fr 300px"><div class="pane"><h3>连接电脑上的代理</h3><div class="line"><label class="f">电脑的地址<input value="192.168.1.20" inputmode="decimal"></label><label class="f" style="flex:0 0 96px">端口<input value="21251" inputmode="numeric"></label></div><div class="line" style="align-items:center"><button data-test>测试连接</button><p class="${S.test?'good':'dim'}" style="flex:1">${S.test?'连得上，可以启动':'还没有测试'}</p></div></div><div class="pane"><h3>电脑上要做的</h3><ol><li>手机和电脑连同一个 Wi-Fi。</li><li>让代理监听局域网，不只是本机。</li><li>在代理里创建或加入房间。</li><li>回到这里测试，再启动游戏。</li></ol></div></div>`;
+ return top+`<div class="two" style="grid-template-columns:1fr 300px"><div class="pane"><div>${seg(['创建房间','加入房间'],S.room,'room')}</div>${S.room?'<label class="f">房主的地址<input placeholder="IP:端口"></label><p class="dim">让房主把地址发给你。</p>':'<p>你做房主，游戏启动后其他人用这个地址加入：</p><div class="line" style="align-items:center"><b style="font-size:19px;flex:1">192.168.1.35:5123</b><button>复制</button></div><p class="dim">不在同一个 Wi-Fi 时，需要对方能访问到你的网络。</p>'}</div><div class="pane"><h3>玩家</h3><label class="f">名字<input value="Mina"></label><p class="dim">外观在这里选，会显示给其他玩家。</p><div class="acts"><button>选择外观</button></div></div></div>`},
+touch(){return`<div class="head"><h2>触控按键</h2>${seg(['自动','总是显示','不显示'],S.touch,'touch')}</div><div class="two" style="grid-template-columns:1fr 250px"><div><div class="mini" data-edit>${L.new.map(c=>`<i style="left:${c[4]*100}%;top:${c[5]*100}%;width:${c[6]*S.size/915}%;aspect-ratio:1"></i>`).join('')}</div></div><div class="pane"><p class="dim">${['没有检测到手柄，会显示','一直显示，接了手柄也不隐藏','点屏幕相当于鼠标'][S.touch]}</p><div class="step"><span>大小 ${S.size}%</span><button data-st="size,-10" aria-label="缩小">−</button><button data-st="size,10" aria-label="放大">+</button></div><div class="step"><span>不透明 ${S.op}%</span><button data-st="op,-10" aria-label="更透明">−</button><button data-st="op,10" aria-label="更不透明">+</button></div><div class="acts"><button data-edit>调整布局</button></div></div></div>`},
+set(){const r=(a,b,c,k='')=>`<div class="row" style="cursor:default"><div><b>${a}</b><small class="${k}">${b}</small></div>${c}</div>`;return`<div class="head"><h2>设置</h2><button>语言：中文</button></div><div class="list">${S.ready?r('游戏文件','齐全，版本 17130612','<button>重新检查</button>'):r('游戏文件','缺少 data/data.wak。把 Steam 版 Noita 文件夹的全部内容复制到 noitadroid-steam/Noita','<button>重新检查</button>','bad')}${r('存档','导出为 zip，或导入电脑版存档','<button>导出</button><button>导入</button>')}${r('声音','没有加入 FMOD，游戏没有声音','')}${r('性能','处理器核心：系统分配','<button>更改</button>')}${r('手柄按键','没有互换的按键','<button>更改</button>')}</div>`}};
+function render(){const T=[['mod','MOD','Mod'],['net','NET','联机'],['touch','PAD','触控'],['set','GEAR','设置']];
+ $('#launch').hidden=S.view!='launch';$('#game').hidden=S.view!='game';
+ $('#rail').innerHTML='<b>noitadroid</b>';T.forEach(([k,i,n])=>{const b=document.createElement('button');b.append(px(13,(g,m)=>icon(g,m,I[i],S.tab==k?0:'#8a8594',.9)),n);if(S.tab==k)b.setAttribute('aria-current','page');b.onclick=()=>{S.tab=k;render()};$('#rail').append(b)});
+ $('#page').innerHTML=P[S.tab]();const on=mods.filter(m=>m.on).length;
+ $('#sum').innerHTML=S.ready?`<b>${S.net?(S.stage=='pc'?'联机，连接 192.168.1.20':S.room?'联机，加入房间':'联机，创建房间'):'单人'}</b>${on?'另外开启 '+on+' 个 mod':'没有开启其他 mod'}`:'<b class="bad">还不能启动</b>缺少游戏文件';
+ const fix=!S.ready&&S.tab!='set';$('#go').textContent=fix?'去处理':'启动游戏';$('#go').className=fix?'fix':'';$('#go').disabled=!S.ready&&!fix;
+ if(S.view=='game')game();
+ const g=(t,k,o)=>`<div><span>${t}</span>${o.map(([v,n])=>`<button data-k="${k}" data-v="${v}" aria-pressed="${String(S[k])==String(v)}">${n}</button>`).join('')}</div>`;
+ $('#bar').innerHTML=g('画面','view',[['launch','启动界面'],['game','游戏中']])+(S.view=='launch'?g('游戏文件','ready',[[true,'齐全'],[false,'缺文件']])+g('联机页','stage',[['pc','先做：用电脑代理'],['phone','以后：手机独立联机']]):g('按键布局','layout',[['new','新布局'],['now','现在的布局']]))}
+$('#bar').onclick=e=>{const d=e.target.dataset;if(!d.k)return;S[d.k]=d.k=='ready'?d.v=='true':d.v;S.edit=S.drawer=false;if(d.k=='stage'){S.tab='net';S.net=true}render()};
+$('#go').onclick=()=>{if(S.ready){S.view='game';S.edit=false}else S.tab='set';render()};
+$('#back').onclick=()=>{S.drawer=false;S.view='launch';render()};$('#resume').onclick=()=>{S.drawer=false;render()};
+$('#page').onclick=e=>{const t=e.target.closest('[data-sw],[data-seg],[data-mv],[data-test],[data-st],[data-edit],[data-row]');if(!t||t.disabled)return;const d=t.dataset;
+ if(d.sw){mods[d.sw].on=!mods[d.sw].on}else if(d.seg)S[d.seg]=d.seg=='net'?d.v=='1':+d.v;else if(d.mv){const j=S.sel+ +d.mv;[mods[S.sel],mods[j]]=[mods[j],mods[S.sel]];S.sel=j}else if('test'in d)S.test=1;else if(d.st){const[k,v]=d.st.split(',');S[k]=Math.max(k=='op'?20:60,Math.min(k=='op'?100:140,S[k]+ +v))}else if('edit'in d){S.view='game';S.layout='new';S.edit=true}else S.sel=+d.row;
+ const y=$('.list')?.scrollTop;render();if(y&&$('.list'))$('.list').scrollTop=y};
+function fit(){const w=$('main').clientWidth,q=w/915;$('#fit').style.height=412*q+'px';$('#phone').style.transform=`scale(${q})`}
+addEventListener('resize',fit);fit();render();
+</script></body></html>

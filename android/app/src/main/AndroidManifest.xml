@@ -7,7 +7,7 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- Mods' DLLs may use sockets (runtime/ws2_32.c). -->
+    <!-- The multiplayer room (ProxyService), and mods' DLLs with sockets (runtime/ws2_32.c). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The game files, saves and log are in /sdcard/noitadroid-steam (runtime/android_main.c). -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
@@ -26,10 +26,11 @@
         android:extractNativeLibs="true"
         android:appComponentFactory="io.github.zhouwuqi.noitadroid.AppFactory"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
-        <!-- The launcher's: checks that the game can start (GameCheck), goes straight to NoitaActivity when it can,
-             and shows what's missing when it can't. -->
+        <!-- The launcher: mods, multiplayer, settings, what the game still needs (GameCheck), and the button that
+             starts it. It handles Back itself (enableOnBackInvokedCallback: Android 16 would skip the key). -->
         <activity
             android:name=".SetupActivity"
+            android:enableOnBackInvokedCallback="false"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation"
@@ -59,6 +60,16 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Compiles the user's own copy of a game into native code on the device" />
+        </service>
+        <!-- The multiplayer room (Noita Entangled Worlds' proxy), in its own process: it outlives the game's. -->
+        <service
+            android:name=".ProxyService"
+            android:process=":net"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the player in the multiplayer room they joined while they play" />
         </service>
         <!-- After an import from the in-game menu: waits, in a process of its own, for the game's to end, then
              starts it again. -->

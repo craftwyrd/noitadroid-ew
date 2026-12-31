@@ -1,0 +1,45 @@
+# The multiplayer proxy as a library of the app: tools/android/build_proxy.py stages it with the sources of
+# noita_entangled_worlds and fills in the version, which every player in a room must share.
+[workspace]
+
+[package]
+name = "ewproxy"
+version = "@VERSION@"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bitcode = "0.6.3"
+bytemuck = { version = "1.16.0", features = ["derive"] }
+crossbeam = { version = "0.8.4", features = ["crossbeam-channel"] }
+directories = "6.0.0"
+eframe = { path = "stubs/eframe" }
+eyre = "0.6.12"
+fluent-bundle = "0.16.0"
+fluent-templates = "0.13.0"
+image = { version = "0.25.1", default-features = false, features = ["png", "webp"] }
+jni = "0.21"
+lz4_flex = { version = "0.11.3", default-features = false, features = ["std"] }
+quick-xml = { version = "0.37.0", features = ["serialize"] }
+rand = "0.9.0"
+rayon = "1.10.0"
+rstar = "0.12.2"
+rustc-hash = "2.0.0"
+serde = { version = "1.0.207", features = ["serde_derive", "derive"] }
+ron = "0.10.1"
+shared = { path = "shared" }
+socket2 = { version = "0.5.7", features = ["all"] }
+steamworks = { path = "stubs/steamworks" }
+tangled = { path = "tangled" }
+tokio = { version = "1.40.0", features = ["rt-multi-thread", "net", "time"] }
+tracing = "0.1.40"
+tracing-subscriber = "0.3.18"
+unic-langid = { version = "0.9.5", features = ["serde"] }
+wide = "0.7.30"
+zip = { version = "4.1.0", default-features = false, features = ["deflate"] }
+
+[profile.release]
+lto = true
+strip = true

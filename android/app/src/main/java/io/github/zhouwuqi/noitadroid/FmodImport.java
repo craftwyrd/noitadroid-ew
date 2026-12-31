@@ -29,7 +29,7 @@ import dalvik.system.DexClassLoader;
  * (fmodstudioapi20123android.tar.gz). Its license doesn't allow the app to include it.
  *
  * The import takes FMOD's two arm64 libraries and its Java side (fmod.jar) out of the archive into files/fmod, and
- * turns fmod.jar into dex with D8 (from the toolchain). libfmod.so's JNI_OnLoad looks for those classes through the
+ * turns fmod.jar into dex with D8 (from the toolchain, or assets/d8.jar in an APK built on a computer). libfmod.so's JNI_OnLoad looks for those classes through the
  * class loader of whoever loads it: AppFactory puts the dex in the app's own class loader, from the next start on.
  */
 final class FmodImport {
@@ -109,12 +109,11 @@ final class FmodImport {
         if (v >> 8 != 0x201) throw new IOException(c.getString(R.string.fmod_wrong_version, version));
 
         Properties p = NativeBuild.properties(c);
-        File toolchain = new File(c.getFilesDir(), "toolchain");
-        NativeBuild.extract(c, "toolchain.zip", toolchain, p.getProperty("toolchain.version", "?"));
         File dex = new File(tmp, DEX);
-        d8(c, new File(toolchain, "d8.jar"), new File(tmp, "fmod.jar"), dex);
+        d8(c, d8Jar(c, p, tmp), new File(tmp, "fmod.jar"), dex);
         if (!dex.isFile()) throw new IOException("D8 wrote nothing");
         dex.setReadOnly();  // Android 14 loads no code from a writable file
+        new File(tmp, "d8.jar").delete();
         NativeBuild.write(new File(tmp, "version"), version);
         File d = dir(c);
         NativeBuild.delete(d);
@@ -183,6 +182,25 @@ final class FmodImport {
         int end = at;
         while (end < at + len && h[end] != 0) end++;
         return new String(h, at, end - at, StandardCharsets.UTF_8);
+    }
+
+    /** True for an APK with D8 in it, which the import needs: one without FMOD's libraries (tools/android/build_game.py). */
+    static boolean supported(Properties p) {
+        return NativeBuild.onDevice(p) || "import".equals(p.getProperty("fmod"));
+    }
+
+    /** D8 as a file: the toolchain's, or the APK's own, copied into tmp. */
+    private static File d8Jar(Context c, Properties p, File tmp) throws IOException {
+        if (NativeBuild.onDevice(p)) {
+            File toolchain = new File(c.getFilesDir(), "toolchain");
+            NativeBuild.extract(c, "toolchain.zip", toolchain, p.getProperty("toolchain.version", "?"));
+            return new File(toolchain, "d8.jar");
+        }
+        File jar = new File(tmp, "d8.jar");
+        try (InputStream in = c.getAssets().open("d8.jar")) {
+            java.nio.file.Files.copy(in, jar.toPath());
+        }
+        return jar;
     }
 
     /** fmod.jar into dex (out: a jar with classes.dex), with D8 loaded from the toolchain. */

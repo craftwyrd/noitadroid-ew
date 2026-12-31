@@ -100,6 +100,7 @@ MINA4MAC_CLICKS="15:639,350;20:445,250" tools/run_linux.sh --shot build/s.png 90
 ```sh
 export NOITA_DIR=$PWD/.local-deps/noita-gog
 uv run tools/build_all.py                    # 先做宿主构建：重编译出来的 C 两边通用
+uv run tools/android/build_proxy.py --ew <noita_entangled_worlds>   # 联机代理 libewproxy.so，首次约 4 分钟；不需要联机可跳过
 uv run tools/android/build_game.py           # 约 5 分钟：桥按 Android 重新生成，NDK 编译，ThinLTO 链接成 libmain.so，打 APK
 adb install -r build/android/noitadroid.apk
 tools/android/push_game.sh                   # 约 1.5 GB：noita.exe、msvcp120.dll、data/、mods/ 等
@@ -109,7 +110,8 @@ adb logcat -s noitadroid                     # 也会写到 /sdcard/noitadroid/n
 设备上的目录都在 `/sdcard/noitadroid/` 下（共享存储，App 需要「所有文件访问权限」，`push_game.sh` 会用 `appops` 授予）：
 - `Noita/`：游戏文件；
 - `save/`：存档（在 `AppData/LocalLow/Nolla_Games_Noita` 里，卸载 App 也不会被删）；
-- `noitadroid.log`：运行时日志。
+- `noitadroid.log`：运行时日志；
+- `.nomedia`：空文件，让相册不收录游戏和 mod 的图片。启动界面拿到权限后自动创建，并让系统重新扫描一次，去掉已收录的图片（`GameCheck.hideFromGallery`）；用户另选的游戏目录里也会建，但“下载”目录和存储根目录除外，免得藏掉用户自己的图片。
 
 为什么不放在 App 自己的目录（`Android/data/<包名>/files`）：在 Android 13 上，adb shell 拷进去的目录归 shell 所有，权限是 `drwxrws---`，App 读不了；`run-as` 又进不了 `/sdcard`。
 
@@ -118,25 +120,40 @@ adb logcat -s noitadroid                     # 也会写到 /sdcard/noitadroid/n
 - 每次启动都把 `save_shared/config.xml` 改成和屏幕一样大的全屏，因为游戏默认是 1280×720 窗口模式，在 Android 上只会画在屏幕左下角；
 - 同一进程里第二次进入 `SDL_main` 时直接退出进程：来宾内存和 gl4es 不能在一个进程里初始化两次，冒烟测试里出现过 FBO 不完整和地址被占用。
 
-`libmain.so` 只导出 `SDL_main` 和 `NoitaActivity` 的两个 JNI 函数（帧计数、暂停）。`build_game.py` 是增量构建：只改了运行时的一个文件时约 1 分钟，其中重编 1 个文件、链接约 20 秒。
+游戏只在自己正常退出时写 `config.xml`，而手机上多半是直接结束进程。所以切到后台、退出到启动界面时，`NoitaActivity` 会让游戏线程在一帧结束处调用游戏自己的保存函数（`runtime/sdl2.c` 的 `save_config`，地址固定，只适用于这一个游戏版本）。加载世界时另一个线程在用同样的数据，这时保存会崩溃，所以推迟到加载完的第一帧。
 
-FMOD：运行 `tools/android/setup_fmod.sh`。它会先在 `~/Downloads` 和 `.local-deps` 里找 `fmodstudioapi201*android.tar.gz`；找不到就在终端里询问 fmod.com 账号密码，登录后下载 2.01.23 的 Android 包。账号密码只发给 fmod.com，不会保存。之后它会检查版本必须是 2.01.x，再解压到 `.local-deps/fmod/`，使 `api/core/lib/arm64-v8a/libfmod.so`、`api/studio/lib/arm64-v8a/libfmodstudio.so` 和 `api/core/lib/fmod.jar` 就位。然后 `build_game.py` 会把它们打进 APK。没有 FMOD 时游戏静音运行。FMOD 的库由 `NoitaActivity.getLibraries()` 在 Java 端加载，因为 libfmod.so 要在 `JNI_OnLoad` 里拿到 Java VM，才能向 `org.fmod.FMOD` 查询音频输出。之后 `runtime/fmod.c` 再 dlopen 同一份库，按句柄查找符号，因为 Android 的 `RTLD_DEFAULT` 会跳过 Java 加载的 RTLD_LOCAL 库。已在 Pocket S 上验证：2.01.23 正常工作，走 AAudio 低延迟 MMAP 输出。
+`libmain.so` 只导出 `SDL_main` 和 `NoitaActivity` 的 JNI 函数（帧计数、暂停、保存设置、选核心）。`build_game.py` 是增量构建：只改了运行时的一个文件时约 1 分钟，其中重编 1 个文件、链接约 20 秒。
 
-首屏引导：启动器入口是 `SetupActivity`。它用 `GameCheck` 检查四项：所有文件访问权限、`/sdcard/noitadroid/Noita` 里的 noita.exe、msvcp120.dll 和 data/data.wak、游戏版本（比对哈希），以及 FMOD 是否在 APK 里。比对的标准是 `build_game.py` 在构建时写进 `assets/noitadroid.properties` 的值：构建者那份游戏里 noita.exe 和 msvcp120.dll 的 sha256、data.wak 的大小、FMOD 版本。必需项都满足时，它直接启动 `NoitaActivity`，不显示任何界面（第一次要算哈希，约 0.1 秒，之后按文件大小和修改时间缓存）。否则显示中英文的检查清单，每项都写明该怎么做，触屏和手柄都能操作，回到前台时会自动重查。拿到权限后它会自动建好 Noita 文件夹，方便通过 USB 拷贝。已在 Pocket S 上测过：一切就绪、没有权限、缺游戏文件、版本不对四种情况，以及手柄 A 键重查。
+FMOD：运行 `tools/android/setup_fmod.sh`。它会先在 `~/Downloads` 和 `.local-deps` 里找 `fmodstudioapi201*android.tar.gz`；找不到就在终端里询问 fmod.com 账号密码，登录后下载 2.01.23 的 Android 包。账号密码只发给 fmod.com，不会保存。之后它会检查版本必须是 2.01.x，再解压到 `.local-deps/fmod/`，使 `api/core/lib/arm64-v8a/libfmod.so`、`api/studio/lib/arm64-v8a/libfmodstudio.so` 和 `api/core/lib/fmod.jar` 就位。然后 `build_game.py` 会把它们打进 APK。没有 FMOD 时游戏静音运行，`build_game.py` 会改为把 D8 打进 APK（`assets/d8.jar`，`noitadroid.properties` 里 `fmod=import`），用户可以在「设置」页自己导入 FMOD，和公开版一样（`FmodImport`）。FMOD 的库由 `NoitaActivity.getLibraries()` 在 Java 端加载，因为 libfmod.so 要在 `JNI_OnLoad` 里拿到 Java VM，才能向 `org.fmod.FMOD` 查询音频输出。之后 `runtime/fmod.c` 再 dlopen 同一份库，按句柄查找符号，因为 Android 的 `RTLD_DEFAULT` 会跳过 Java 加载的 RTLD_LOCAL 库。已在 Pocket S 上验证：2.01.23 正常工作，走 AAudio 低延迟 MMAP 输出。
 
-界面语言（`Lang`）：首屏和游戏内菜单默认英文，不跟随系统语言；两处都能切换成中文，存在 SharedPreferences 里。首屏用 `attachBaseContext` 换语言，菜单用自己的本地化 Context，所以切换后立刻生效，不用重启游戏。首屏只在刚打开或刚切换完语言时停留；之后每次回到前台，如果已经全部就绪就直接进游戏，比如授权回来、从桌面点图标回来。
+启动界面（`SetupActivity`、`Pages`）：点图标总是先到这里，点「启动游戏」才进 `NoitaActivity`。游戏还在运行时直接回到游戏。重启应用（恢复存档等）带 `START` 参数，不停在这里。
+- Mod（`ModStore`）：读写 `save00/mod_config.xml` 里的顺序和开关，从 zip 导入、删除。mod 里的 DLL 和构建时编译进去的（`noitadroid.properties` 的 `mod.dlls`）对不上时不能打开。
+- 联机（`Online`、`Proxy`、`ProxyService`）：填游戏名和房间地址（IP 或域名，加端口）加入房间，看到玩家列表后再启动游戏。
+  - 代理是 `libewproxy.so`，由 `tools/android/build_proxy.py` 从 `noita_entangled_worlds` 仓库取联机核心编译，去掉窗口、Steam 和语音；替换的部分在 `tools/android/proxy/overlay`，不改那个仓库。
+  - 代理跑在单独的进程（`:net`）和前台服务里，游戏退出或重启时不会掉出房间。游戏经 `NP_NOITA_ADDR=127.0.0.1:21251` 连它，玩家外观文件由它直接写进游戏的 mod 目录。
+  - 启动前和 PC 代理一样整理存档：不属于这个房间的那一局会存到 `noitadroid-steam/multiplayer/save_library`，再进原来的房间时放回来。日志是同目录的 `ew_log.txt`。
+  - 更新（`ModUpdate`）：最新版本取自 GitHub `releases/latest` 的跳转地址，不走有次数限制的 API。只安装 `noitadroid.properties` 里 `ew.version` 那一版（`build_game.py` 从 `NOITA_DIR` 的 `quant.ew` 读出），因为 DLL 已编译进 APK。在房间里不能安装，代理会把玩家外观文件写进 mod 目录。
+  - 启动前打开或关闭 `quant.ew`。启用的 mod 需要完整权限时，把 `config.xml` 的 `mods_sandbox_enabled` 设为 0。
+- 触控：显示方式、大小、不透明度、各按键的开关和布局编辑，和游戏内菜单共用一份设置。
+- 设置：下面的检查清单，以及存档、性能、手柄按键和 FPS 显示。
 
-游戏内菜单（`GameDrawer`）：在游戏中从屏幕左边缘往右滑，会拉出侧边栏。
+首屏引导：`SetupActivity` 用 `GameCheck` 检查四项：所有文件访问权限、`/sdcard/noitadroid/Noita` 里的 noita.exe、msvcp120.dll 和 data/data.wak、游戏版本（比对哈希），以及 FMOD 是否在 APK 里。比对的标准是 `build_game.py` 在构建时写进 `assets/noitadroid.properties` 的值：构建者那份游戏里 noita.exe 和 msvcp120.dll 的 sha256、data.wak 的大小、FMOD 版本。结果列在启动界面的「设置」页，必需项没满足时停在这一页，「启动游戏」不可点。检查清单分中英文，每项都写明该怎么做，触屏和手柄都能操作，回到前台时会自动重查。拿到权限后它会自动建好 Noita 文件夹，方便通过 USB 拷贝。已在 Pocket S 上测过：一切就绪、没有权限、缺游戏文件、版本不对四种情况，以及手柄 A 键重查。
+
+界面语言（`Lang`）：首屏和游戏内菜单默认英文，不跟随系统语言；两处都能切换成中文，存在 SharedPreferences 里。首屏用 `attachBaseContext` 换语言，菜单用自己的本地化 Context，所以切换后立刻生效，不用重启游戏。
+
+游戏内菜单（`GameDrawer`）：在游戏中从屏幕左边缘往右滑，或点触控的菜单键，会拉出侧边栏。
 - 系统手势导航也用这个边缘做「返回」，所以 `NoitaActivity` 把左边缘中间的 200 dp（Android 允许的最大值）排除在系统手势之外，在这段里滑才能打开。
-- 侧边栏打开时游戏停住：`runtime/gles.c` 包装了 `SDL_GL_SwapWindow`，在帧末尾等待，同时用 FMOD 的 `System::mixerSuspend` 让声音停下。
+- 侧边栏打开时游戏照常运行，只是画面变暗、收不到触摸和按键；打开的瞬间会松开所有触控按键。以前会停住游戏，联机时会积压其他玩家的消息。
+- 只有导出存档和重启、退出前会短暂停住游戏，避免读到写了一半的存档：`runtime/gles.c` 包装了 `SDL_GL_SwapWindow`，在帧末尾等待，同时用 FMOD 的 `System::mixerSuspend` 让声音停下。
 - 应用切到后台时会先放开这个等待，交给 SDL 自己暂停；回到前台后先让游戏画 4 帧再停住，这样侧边栏后面看得到游戏画面，不是黑屏。
 - 菜单内容：
   - 存档导出：用 SAF 存成 zip，结构和电脑版 `Nolla_Games_Noita` 一致，包含 save00 和 save_shared。
   - 存档导入：从 zip 里取出 save00 先放到暂存区，确认后由 `RestartActivity`（独立进程 `:restart`）重启游戏。新的 `NoitaActivity` 在游戏启动前换入存档，原来的存档改名为 `save00.backup-日期`。
   - 手柄按键互换：`PadMap`，始终是一一对应的置换，在按键到达 SDL 之前替换键码。
+  - 退出到启动界面：确认后立刻结束游戏，不保存。
   - FPS/温度显示：`StatsOverlay`，帧数来自 swap 计数，温度读自应用有权限读取的 thermal zone。
 - 触屏和手柄都能操作，B 键返回上一页。
-- 已在 Pocket S 上验证：边缘滑动打开，打开时 0 FPS、关上后约 60 FPS，按键互换界面，导出（1.2 MB、131 个文件），导入后重启并备份，菜单打开时音频流停止。
+- 已在 Pocket S 上验证（当时打开菜单会停住游戏）：边缘滑动打开，打开时 0 FPS、关上后约 60 FPS，按键互换界面，导出（1.2 MB、131 个文件），导入后重启并备份，菜单打开时音频流停止。
 
 触控按键（`TouchOverlay`、`TouchControls`、`TouchEditor`、`GameState`，全在 Java 里，不用重新构建游戏）：
 
@@ -144,7 +161,8 @@ FMOD：运行 `tools/android/setup_fmod.sh`。它会先在 `~/Downloads` 和 `.l
 - 左摇杆走摇杆轴，往上推时同时按左扳机（飞）；右摇杆走摇杆轴，推过内圈时按右扳机（开火）。按钮是手柄默认键位：B 踢、Y 投掷、A 互动、Back 背包、LB/RB 换物品、Start 暂停。游戏每帧轮询一次手柄状态，所以每次按键至少保持 100 ms，否则快速点按可能落在两帧之间。
 - 按键之外的手指都当鼠标，无论触控按键是否显示。这里没用 SDL 自带的「触摸转鼠标」：它把移动和按下放在同一帧，而游戏的界面要看上一帧鼠标在什么上面，所以先移动，70 ms 后再按下。
 - 什么时候显示，由 `GameState` 每 100 ms 读游戏自己的三个标志决定（经 `/proc/self/mem`，不改游戏代码；只支持一个游戏版本，地址是固定的）：`0x12056f0` 是主菜单和暂停菜单的对象指针，`0x1205798` 是游戏结束界面的对象指针，`0x1220630` 是 Lua 函数 `GameIsInventoryOpen` 的返回值。前两个非零时全部隐藏，第三个非零时只留背包键。读不到时按「游玩中」处理，按键不会消失。
-- 布局存成屏幕比例，换分辨率也能用。模式默认「自动」：没有实体手柄时显示。
+- 布局存成屏幕比例，换分辨率也能用。模式默认「总是显示」；「自动」是没有实体手柄时显示，设备要同时有摇杆轴和 A 键才算手柄，免得把手机部件误认成手柄。
+- 点左上角的物品格会发数字键 1–8，直接切换物品。菜单键打开侧边栏，不发给游戏。
 - 已在 OPPO Find X9 Ultra 上验证（多点触控用 `app_process` 里的 `InputManagerGlobal.injectInputEvent` 注入）：左手走、右手瞄、第三根手指踢同时进行，四个方向和斜向的瞄准，按键之外点屏幕开火，拖动物品，菜单、背包、暂停、死亡画面下的显示和隐藏，布局编辑。还没测过实体手柄和触控按键同时开启的情况。
 
 退出和重启：
@@ -248,7 +266,7 @@ Pocket S 上的实测（2026-11-03，从零开始，不用任何缓存）：
 结论：
 - 游戏内菜单的「性能设置」提供三种：系统分配、split（「超大核给主线程」）和 boost（「超大核身兼两职」，默认，见下一节）。
 - 切换立即生效，模拟线程数要等下次启动。
-- 菜单只在有单独最快核心（三种以上核心）的机器上提供 split 和 boost。
+- 菜单在有两种以上核心的机器上提供 split 和 boost。只有两种核心时（骁龙 8 至尊版：6+2），主线程独占其中一个最快的核心，模拟线程用其余全部核心；这种布局还没有真机数据。
 - fast、big 和 prime 只留作环境变量。
 - 原始记录在 `build/perfbench-android/`（不提交）。
 

@@ -7,8 +7,8 @@ import android.os.Bundle;
 import android.os.SystemClock;
 
 /**
- * Starts the game again after its process ended itself (an import from the in-game menu: the new save goes in
- * before the game starts, SaveTransfer.applyPending). It runs in a process of its own (":restart", see the
+ * Starts the app again after the game's process ended itself: into the game (an import from the in-game menu: the new
+ * save goes in before the game starts, SaveTransfer.applyPending), or to the launcher. It runs in a process of its own (":restart", see the
  * manifest), waits for the game's to be gone, and opens the launcher's activity. Never seen.
  */
 public class RestartActivity extends Activity {
@@ -29,6 +29,7 @@ public class RestartActivity extends Activity {
                 // A new task: the old one may still hold the dead process's activities, and an intent equal to its
                 // root's would only bring it to the front, starting nothing.
                 startActivity(new Intent(this, SetupActivity.class)
+                        .putExtra(SetupActivity.START, getIntent().getBooleanExtra(SetupActivity.START, false))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
                 finish();
                 overridePendingTransition(0, 0);

@@ -6,6 +6,8 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
 
 void initialize_gl4es(void);
 
@@ -39,6 +41,28 @@ int __wrap_SDL_GL_SetAttribute(SDL_GLattr attr, int value) {
     }
 }
 
+// The performance settings' resolution: the app's surface is smaller than the display (GameSurface.java), and Android
+// scales it up. The game sizes its picture from the display mode, which SDL takes from the display, so it's told the
+// surface's scale of it: NOITADROID_SIZE=<w>x<h>. Unset: the display's own.
+int __real_SDL_GetDesktopDisplayMode(int display, SDL_DisplayMode *mode);
+int __real_SDL_GetCurrentDisplayMode(int display, SDL_DisplayMode *mode);
+int __real_SDL_GetDisplayMode(int display, int i, SDL_DisplayMode *mode);
+static int scaled(int r, SDL_DisplayMode *mode) {
+    const char *s = getenv("NOITADROID_SIZE");
+    int w, h;
+    if (!r && mode && s && sscanf(s, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) mode->w = w, mode->h = h;
+    return r;
+}
+int __wrap_SDL_GetDesktopDisplayMode(int display, SDL_DisplayMode *mode) {
+    return scaled(__real_SDL_GetDesktopDisplayMode(display, mode), mode);
+}
+int __wrap_SDL_GetCurrentDisplayMode(int display, SDL_DisplayMode *mode) {
+    return scaled(__real_SDL_GetCurrentDisplayMode(display, mode), mode);
+}
+int __wrap_SDL_GetDisplayMode(int display, int i, SDL_DisplayMode *mode) {
+    return scaled(__real_SDL_GetDisplayMode(display, i, mode), mode);
+}
+
 SDL_GLContext __wrap_SDL_GL_CreateContext(SDL_Window *window) {
     SDL_GLContext ctx = __real_SDL_GL_CreateContext(window);
     if (ctx) initialize_gl4es();  // once; later calls return at once
@@ -48,12 +72,13 @@ SDL_GLContext __wrap_SDL_GL_CreateContext(SDL_Window *window) {
 
 // Every frame the game shows passes here: it's counted (the in-game menu's FPS display reads noitadroid_frames), and
 // while noitadroid_hold(1, ...) is in force the game's thread waits here, at a frame's end, with its sound suspended:
-// the game stands still behind the menu. Android's own pause (the app going to the background) is SDL's, in its
-// event loop: the menu lifts the hold meanwhile (android/.../NoitaActivity.java).
+// the game stands still while the menu exports its save, and before a restart ends it. Android's own pause (the app
+// going to the background) is SDL's, in its event loop: NoitaActivity lifts the hold meanwhile.
 uint64_t noitadroid_frames;
 static pthread_mutex_t hold_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t hold_changed = PTHREAD_COND_INITIALIZER;
 static int hold;
+static int config_wanted;  // under hold_lock: the game's thread is to write config.xml
 static uint64_t hold_from;  // the frame count it waits at: a few frames on, after the app comes back
 
 
@@ -67,17 +92,43 @@ void noitadroid_hold(int on, int after) {
     pthread_mutex_unlock(&hold_lock);
 }
 
+// The game writes config.xml (the options, and which notices it has shown) only when it quits, and an Android app is
+// mostly killed instead. This asks the game's thread to write it at its next frame's end (runtime/sdl2.c), held or not,
+// and waits up to timeout_ms for that. Not on the game's thread. Returns whether it's written.
+int noitadroid_save_config(int timeout_ms) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += timeout_ms / 1000, until.tv_nsec += timeout_ms % 1000 * 1000000L;
+    if (until.tv_nsec >= 1000000000L) until.tv_sec++, until.tv_nsec -= 1000000000L;
+    pthread_mutex_lock(&hold_lock);
+    __atomic_store_n(&config_wanted, 1, __ATOMIC_RELEASE);
+    pthread_cond_broadcast(&hold_changed);
+    while (config_wanted && !pthread_cond_timedwait(&hold_changed, &hold_lock, &until)) {}
+    int done = !config_wanted;
+    pthread_mutex_unlock(&hold_lock);
+    return done;
+}
+
+int noitadroid_config_wanted(void) { return __atomic_load_n(&config_wanted, __ATOMIC_ACQUIRE); }
+
+void noitadroid_config_saved(void) {
+    pthread_mutex_lock(&hold_lock);
+    config_wanted = 0;
+    pthread_cond_broadcast(&hold_changed);
+    pthread_mutex_unlock(&hold_lock);
+}
+
 void __wrap_SDL_GL_SwapWindow(SDL_Window *window) {
     __real_SDL_GL_SwapWindow(window);
     __atomic_fetch_add(&noitadroid_frames, 1, __ATOMIC_RELAXED);
     if (!__atomic_load_n(&hold, __ATOMIC_ACQUIRE)) return;
     pthread_mutex_lock(&hold_lock);
-    int wait = hold && noitadroid_frames >= hold_from;
+    int wait = hold && !config_wanted && noitadroid_frames >= hold_from;
     pthread_mutex_unlock(&hold_lock);
     if (!wait) return;
     if (rt_fmod_suspend) rt_fmod_suspend(1);
     pthread_mutex_lock(&hold_lock);
-    while (hold) pthread_cond_wait(&hold_changed, &hold_lock);
+    while (hold && !config_wanted) pthread_cond_wait(&hold_changed, &hold_lock);
     pthread_mutex_unlock(&hold_lock);
     if (rt_fmod_suspend) rt_fmod_suspend(0);
 }

@@ -423,6 +423,37 @@ static double now_ms(clockid_t id) {
     return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
 }
 
+// Writes config.xml as the game does when it quits (0x80ce35 in noita.exe): save(config, path, name), the first two in
+// ecx and edx, with the game object's virtual config() at 0xac. path and name are MSVC std::strings: a 16-byte buffer
+// or a pointer to the characters, the length, the capacity. The callee only reads them. One game version, so fixed
+// addresses, like GameState.java's.
+int noitadroid_config_wanted(void) __attribute__((weak));  // runtime/gles.c
+void noitadroid_config_saved(void) __attribute__((weak));
+static void save_config(CPU *c) {
+    const uint32_t game = 0x1221bc0, save = 0x91d8e0, path = 0x1012c88 /* "??USR/config.xml" */, name = 0x1004c50 /* "Config" */;
+    uint32_t sp = c->esp, vt = rd32(game), config = 0;
+    if (vt) c->ecx = game, config = call_guest(c, rd32(vt + 0xac), 0, NULL);
+    if (config) {
+        c->esp -= 48;
+        uint32_t s_path = c->esp, s_name = s_path + 24;
+        for (int i = 0; i < 48; i += 4) wr32(s_path + i, 0);
+        wr32(s_path, path), wr32(s_path + 16, 16), wr32(s_path + 20, 31);
+        memcpy(MEM + s_name, MEM + name, 6), wr32(s_name + 16, 6), wr32(s_name + 20, 15);
+        uint32_t args[2] = {s_name, 0};
+        c->ecx = config, c->edx = s_path;
+        call_guest(c, save, 2, args);
+        c->esp = sp;
+    }
+    noitadroid_config_saved();
+}
+
+// While a world loads, another thread of the game builds it, and saving then crashes now and again. The game object's
+// scene (its second word) is a LoadingScreen until that thread is done.
+static int world_loading(void) {
+    uint32_t scene = rd32(0x1221bc4);
+    return scene && rd32(scene) == 0x100e058;  // LoadingScreen's vtable
+}
+
 HOST_CDECL(SDL2, SDL_GL_SwapWindow) {  // void SDL_GL_SwapWindow(SDL_Window *window)
     static int fd = -2;
     static double wall0, cpu0;
@@ -439,6 +470,7 @@ HOST_CDECL(SDL2, SDL_GL_SwapWindow) {  // void SDL_GL_SwapWindow(SDL_Window *win
     sched_frame(1);
     if (joblog_on) joblog_frame(j0, joblog_now());
     count_frame(w);
+    if (noitadroid_config_wanted && noitadroid_config_wanted() && !world_loading()) save_config(c);
     if (fd >= 0) {
         double after = now_ms(CLOCK_MONOTONIC_RAW);
         if (wall0) {

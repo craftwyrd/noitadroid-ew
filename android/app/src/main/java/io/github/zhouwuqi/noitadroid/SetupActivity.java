@@ -16,7 +16,12 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -27,29 +32,50 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.text.format.Formatter;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.widget.Button;
-import android.widget.ImageView;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 
 /**
- * The launcher's activity. When the game can start (GameCheck), it goes straight to NoitaActivity and is never seen,
- * unless FMOD can still be imported and the user hasn't chosen to play without it;
- * otherwise it shows what's missing, with what to do about each item, and checks again whenever it comes back.
+ * The launcher: mods, multiplayer and the touch controls (Pages), the settings, and the button that starts the game
+ * (NoitaActivity), which is on every page. The settings begin with what the game needs (GameCheck): when something's
+ * missing the launcher opens there, with what to do about each item, and checks again whenever it comes back.
  * When the app builds the game's code on the device (NativeBuild), it starts that build (BuildService) and shows its
  * progress; from GOG's installer, when it finds one, it unpacks the game first.
  * Plain framework views: touch and a gamepad (A is the confirm key, B is back) both work.
  */
-public class SetupActivity extends Activity implements NativeBuild.Listener {
+public class SetupActivity extends Activity implements NativeBuild.Listener, GameDrawer.Host {
+    /** An extra: true to go into the game, not to the launcher (RestartActivity). */
+    static final String START = "start";
+
+    private static final int MODS = 0, NET = 1, TOUCH = 2, SETTINGS = 3;
+    private static final int[] TAB_NAMES = {R.string.tab_mods, R.string.tab_net, R.string.tab_touch, R.string.tab_settings};
+    private static final String[][] TAB_ICONS = {TouchIcons.MOD, TouchIcons.NET, TouchIcons.PAD, TouchIcons.GEAR};
+
+    private SharedPreferences prefs;
+    private Pages pages;
+    private Proxy proxy;
+    private GameDrawer drawer;
+    private TouchEditor editor;
+    private FrameLayout page, editorBack;
+    private final Button[] tabs = new Button[4];
+    private TextView summary, summaryMods, progress;
+    private Button go;
     private LinearLayout rows;
-    private TextView status, progress;
-    private Button start, recheck, cancel;
-    private boolean resumedBefore, wasRunning, shownBusy;
+    private GameCheck check;
+    private boolean ready, wasRunning, shownBusy, starting;
+    private int tab, settingsScroll, progressColor = TEXT;
+    private String progressText = "";
     private final Handler ticker = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {  // the elapsed time, while a build runs
         @Override
@@ -68,34 +94,40 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (savedInstanceState == null && !BuildService.running() && new GameCheck(this).startsAtOnce(this)) {
-            startGame();  // not when recreated for a language
-            return;
-        }
-        setContentView(layout());
-    }
-
-    /** The launcher's icon again, with this screen still up: into the game if it can start by now. */
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        if (!BuildService.running() && new GameCheck(this).startsAtOnce(this)) startGame();
-    }
-
-    /**
-     * Back from Android's settings, from copying the game over USB, or from the launcher: into the game when it can
-     * start by now, else the list again. Not on the first resume, after onCreate (shown for a reason: something was
-     * missing, or the language was just switched).
-     */
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (rows == null || isFinishing()) return;
-        if (resumedBefore && !BuildService.running() && !NativeBuild.STATUS.done && new GameCheck(this).startsAtOnce(this)) {
+        if (NoitaActivity.running) {  // the app's icon while the game is up: back to it
             startGame();
             return;
         }
-        resumedBefore = true;
+        prefs = getSharedPreferences("launcher", MODE_PRIVATE);
+        boolean ready = new GameCheck(this).ready() && !BuildService.running();
+        if (savedInstanceState == null && ready && getIntent().getBooleanExtra(START, false)) {
+            startGame();  // the game starting itself again, or after an import
+            return;
+        }
+        tab = savedInstanceState != null ? savedInstanceState.getInt("tab") : ready ? prefs.getInt("tab", MODS) : SETTINGS;
+        pages = new Pages(this);
+        proxy = new Proxy(this, this::roomChanged);
+        setContentView(layout());
+        WindowInsetsController bars = getWindow().getInsetsController();
+        if (bars != null) {
+            bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            bars.hide(WindowInsets.Type.systemBars());
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("tab", tab);
+    }
+
+    /** Also back from Android's settings, or from copying the game or a mod over USB: everything's checked again. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pages == null || isFinishing()) return;
+        pages.reload();
+        if (Online.isOn(this)) proxy.bind();
         show();
         NativeBuild.listen(this);
     }
@@ -103,6 +135,8 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
     @Override
     protected void onPause() {
         super.onPause();
+        if (proxy != null) proxy.unbind();
+        starting = false;
         NativeBuild.unlisten(this);
         ticker.removeCallbacks(tick);
     }
@@ -113,14 +147,252 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
         overridePendingTransition(0, 0);
     }
 
-    private void show() {
+    /** The start button. */
+    private void go() {
+        if (!ready) {
+            openTab(SETTINGS);
+            return;
+        }
+        boolean online = Online.isOn(this);
+        String problem = online ? pages.onlineProblem() : null;
+        if (problem != null) {
+            toast(problem);
+            openTab(NET);
+            return;
+        }
+        try {
+            pages.store().prepare(online);
+        } catch (java.io.IOException e) {
+            toast(getString(R.string.mods_failed, e.getMessage()));
+            return;
+        }
+        if (!online) {
+            launch();
+            return;
+        }
+        starting = true;  // the save of the room's run goes in first, and another run's out
+        showSummary();
+        proxy.prepare(result -> {
+            starting = false;
+            showSummary();
+            if (result.startsWith("!")) toast(getString(R.string.net_save_failed, result.substring(1)));
+            else launch();
+        });
+    }
+
+    private void launch() {
+        if (NoitaActivity.started) restart(true);  // the game was up in this process, and can't start in it again
+        else startGame();
+    }
+
+    // --- the multiplayer room
+
+    Proxy proxy() {
+        return proxy;
+    }
+
+    /** Playing alone again leaves the room. */
+    void setOnline(boolean on) {
+        Online.setOn(this, on);
+        if (on) proxy.bind();
+        else proxy.leave();
+        show();
+    }
+
+    void joinRoom() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);  // the room's, while playing
+        }
+        proxy.join();
+    }
+
+    private void roomChanged() {
+        if (tab == NET) show();
+        else showSummary();
+    }
+
+    private void openTab(int t) {
+        tab = t;
+        prefs.edit().putInt("tab", t).apply();
+        show();
+    }
+
+    void toast(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+    }
+
+    /** Everything on the screen again, as things are now. */
+    void show() {
+        check = new GameCheck(this);
+        check.hideFromGallery(this);
+        ready = check.ready() && !BuildService.running() && !NativeBuild.STATUS.running;
+        showSummary();
+        for (int i = 0; i < tabs.length; i++) {
+            boolean on = i == tab;
+            tabs[i].setTextColor(on ? TEXT : DIM);
+            tabs[i].setBackground(Ui.selectable(this, on ? 0xff2a2533 : 0, false));
+            Drawable icon = Pages.icon(this, TAB_ICONS[i], on ? 0 : WAIT);
+            icon.setBounds(0, 0, dp(26), dp(26));
+            tabs[i].setCompoundDrawablesRelative(icon, null, null, null);
+        }
+        java.util.List<View> focusables = page.getFocusables(View.FOCUS_FORWARD);
+        int focus = focusables.indexOf(getCurrentFocus());  // a gamepad's place on the page
+        page.removeAllViews();
+        switch (tab) {
+            case NET: page.addView(pages.online()); break;
+            case TOUCH: page.addView(pages.touch()); break;
+            case SETTINGS: page.addView(settings()); break;
+            default: page.addView(pages.mods());
+        }
+        focusables = page.getFocusables(View.FOCUS_FORWARD);
+        if (focus >= 0 && focus < focusables.size()) focusables.get(focus).requestFocus();
+    }
+
+    /** Beside the start button: how the game will start. */
+    void showSummary() {
+        boolean online = Online.isOn(this);
+        int on = 0;
+        for (ModStore.Mod m : pages.store().mods()) if (m.enabled && !m.dir.equals(ModStore.ONLINE)) on++;
+        summary.setText(!ready ? getString(R.string.sum_not_ready) : !online ? getString(R.string.sum_single)
+                : proxy.status().inRoom() ? getString(R.string.sum_online, Online.host(this)) : getString(R.string.sum_online_unset));
+        summary.setTextColor(ready ? TEXT : BAD);
+        summaryMods.setText(!ready ? getString(BuildService.running() ? R.string.setup_building : R.string.sum_see_settings)
+                : on == 0 ? getString(R.string.sum_no_mods) : getString(R.string.sum_mods, on));
+        go.setText(starting ? R.string.net_preparing : ready || tab == SETTINGS ? R.string.start : R.string.sum_fix);
+        Pages.enable(go, !starting && (ready || tab != SETTINGS));
+    }
+
+    /** The settings page. */
+    private View settings() {
+        LinearLayout all = new LinearLayout(this);
+        all.setOrientation(LinearLayout.VERTICAL);
+        Button lang = Ui.button(this, getString(R.string.setup_language), v -> {
+            Lang.set(this, Lang.other(this));
+            recreate();
+        });
+        all.addView(pages.head(R.string.tab_settings, lang));
+        progress = Ui.text(this, progressText, 13, progressColor, false);
+        progress.setVisibility(progressText.isEmpty() ? View.GONE : View.VISIBLE);
+        all.addView(progress, Ui.full(0, 0, 0, dp(8)));
+        rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(rows);
+        scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> settingsScroll = y);
+        int at = settingsScroll;
+        scroll.post(() -> scroll.scrollTo(0, at));
+        all.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        checks();
+
+        Button export = Ui.button(this, getString(R.string.menu_export), v -> drawer.openExport());
+        Button load = Ui.button(this, getString(R.string.menu_import), v -> drawer.openImport());
+        boolean access = check.access == GameCheck.State.OK;
+        Pages.enable(export, access);
+        Pages.enable(load, access);
+        setting(R.string.menu_saves, getString(R.string.menu_saves_hint), export, load);
+        setting(R.string.menu_perf, getString(R.string.menu_perf_cores, getString(Perf.SPLIT.equals(Perf.cores(this)) ? R.string.perf_split
+                : Perf.BOOST.equals(Perf.cores(this)) ? R.string.perf_boost : R.string.perf_system)),
+                Ui.button(this, getString(R.string.set_change), v -> drawer.openAt(GameDrawer.PERF)));
+        String swaps = new PadMap(this).summary();
+        setting(R.string.menu_pad, swaps.isEmpty() ? getString(R.string.menu_pad_default) : getString(R.string.menu_pad_swapped, swaps),
+                Ui.button(this, getString(R.string.set_change), v -> drawer.openAt(GameDrawer.PAD)));
+        boolean stats = StatsOverlay.prefs(this).getBoolean("on", false);
+        setting(R.string.menu_display, getString(stats ? R.string.menu_overlay_on : R.string.menu_overlay_off),
+                Ui.button(this, getString(stats ? R.string.set_hide : R.string.set_show), v -> {
+                    StatsOverlay.prefs(this).edit().putBoolean("on", !stats).apply();
+                    show();
+                }));
+        return all;
+    }
+
+    private void setting(int title, String detail, Button... actions) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(8), dp(14), dp(8));
+        row.setBackground(Ui.rounded(this, CARD, 0, 0));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(Ui.text(this, getString(title), 16, TEXT, true));
+        texts.addView(Ui.text(this, detail, 13, DIM, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        for (Button b : actions) row.addView(b, Ui.wrap(dp(8), 0, 0, 0));
+        rows.addView(row, Ui.full(0, 0, 0, dp(8)));
+    }
+
+    // --- the touch controls' layout editor, over everything
+
+    void editTouch() {
+        editor.show(this);
+        editorBack.setVisibility(View.VISIBLE);
+    }
+
+    private void endEdit() {
+        editor.hide();
+        editorBack.setVisibility(View.GONE);
+        show();
+    }
+
+    // --- a mod to import
+
+    void pickMod() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/zip", "application/x-zip-compressed",
+                        "application/octet-stream"});
+        pick(i, PICK_MOD);
+    }
+
+    // --- GameDrawer.Host: its pages for the saves, the cores and the gamepad, with no game running
+
+    @Override
+    public void hold(boolean on) {
+    }
+
+    @Override
+    public void pick(Intent intent, int requestCode) {
+        try {
+            startActivityForResult(intent, requestCode);
+        } catch (ActivityNotFoundException e) {
+            toast(getString(R.string.pick_no_picker));
+        }
+    }
+
+    @Override
+    public void restart(boolean intoGame) {
+        startActivity(new Intent(this, RestartActivity.class).putExtra(START, intoGame));
+        android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
+    @Override
+    public void gameFocus() {  // it closed: what it changed
+        pages.reload();
+        show();
+    }
+
+    @Override
+    public void setCores(String mode) {
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int k = e.getKeyCode();
+        if (editorBack != null && editorBack.getVisibility() == View.VISIBLE
+                && (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_BUTTON_B || k == KeyEvent.KEYCODE_ESCAPE)) {
+            if (e.getAction() == KeyEvent.ACTION_UP) endEdit();
+            return true;
+        }
+        if (drawer != null && drawer.isShown() && drawer.onKey(e)) return true;
+        return super.dispatchKeyEvent(e);
+    }
+
+    /** The settings page's first rows: what the game needs. */
+    private void checks() {
         if (Environment.isExternalStorageManager()) {
             GameCheck.gameDir(this).mkdirs();  // so it's there to copy into, over USB too
         }
-        GameCheck check = new GameCheck(this);
         boolean busy = BuildService.running() || NativeBuild.STATUS.running;
         shownBusy = busy;
-        rows.removeAllViews();
         Button first = null;
 
         first = row(check.access, R.string.access_title, check.access == GameCheck.State.OK
@@ -177,9 +449,10 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
         String sound;
         int soundAction = 0;
         View.OnClickListener onSound = null;
+        Button site = null;
         if (check.sound == GameCheck.State.OK) {
-            sound = getString(check.buildsOnDevice ? R.string.sound_imported : R.string.sound_ok, check.fmodVersion);
-        } else if (!check.buildsOnDevice) {
+            sound = getString(check.fmodBundled ? R.string.sound_ok : R.string.sound_imported, check.fmodVersion);
+        } else if (!check.fmodImports) {
             sound = getString(R.string.sound_missing);
         } else if (check.fmodArchive != null) {
             File archive = check.fmodArchive;
@@ -190,18 +463,16 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
             sound = getString(R.string.sound_missing_device);
             soundAction = R.string.choose_file;
             onSound = v -> pickFile();
+            site = Ui.button(this, getString(R.string.sound_site), v -> openFmodSite());
         }
         if (busy || importing) soundAction = 0;
-        row(check.sound, R.string.sound_title, sound, soundAction, onSound, null);
+        row(check.sound, R.string.sound_title, sound, soundAction, onSound, null, site);
 
-        boolean ready = check.ready() && !busy;
-        status.setText(busy ? R.string.setup_building : ready ? R.string.setup_ready : R.string.setup_not_ready);
-        status.setTextColor(busy ? ACCENT : ready ? GOOD : BAD);
-        start.setEnabled(ready);
-        start.setAlpha(ready ? 1f : 0.4f);
-        cancel.setVisibility(busy ? View.VISIBLE : View.GONE);
-        recheck.setVisibility(busy ? View.GONE : View.VISIBLE);
-        (ready ? start : busy ? cancel : first != null ? first : recheck).requestFocus();
+        if (busy) {
+            setting(R.string.native_title, getString(R.string.setup_building),
+                    Ui.button(this, getString(R.string.build_cancel), v -> BuildService.cancel()));
+        }
+        if (first != null) first.requestFocus();
     }
 
     // --- building
@@ -231,19 +502,18 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
         }
         BuildService.start(this, installer);
         wasRunning = true;
-        progress.setText("");
+        message("", TEXT);
         show();
     }
 
     /** BuildService's progress (main thread). */
     @Override
     public void onStatus(NativeBuild.Status s) {
-        if (progress == null) return;
+        if (pages == null) return;
         if (s.running) {
             long secs = (System.currentTimeMillis() - s.startedAt) / 1000;
-            progress.setTextColor(TEXT);
-            progress.setText(getString(R.string.build_progress, BuildService.stageLabel(this, s.stage),
-                    s.permille / 10, secs / 60, secs % 60));
+            message(getString(R.string.build_progress, BuildService.stageLabel(this, s.stage),
+                    s.permille / 10, secs / 60, secs % 60), TEXT);
             wasRunning = true;
             if (!shownBusy) show();  // the service started after this screen was drawn
             ticker.removeCallbacks(tick);
@@ -252,15 +522,12 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
             wasRunning = false;
             ticker.removeCallbacks(tick);
             if (s.failed) {
-                progress.setTextColor(BAD);
-                progress.setText(getString(R.string.build_failed, s.error));
+                message(getString(R.string.build_failed, s.error), BAD);
             } else if (s.done) {
                 long secs = (System.currentTimeMillis() - s.startedAt) / 1000;
-                progress.setTextColor(GOOD);
-                progress.setText(getString(R.string.build_done, secs / 60, secs % 60));
+                message(getString(R.string.build_done, secs / 60, secs % 60), GOOD);
             } else {
-                progress.setTextColor(DIM);
-                progress.setText(R.string.build_cancelled);
+                message(getString(R.string.build_cancelled), DIM);
             }
             show();
         }
@@ -268,7 +535,7 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
 
     // --- files the user picks: GOG's installer, noita.exe in a game folder, FMOD's download
 
-    private static final int PICK = 2;
+    private static final int PICK = 2, PICK_MOD = 3;
 
     private void pickFile() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
@@ -282,6 +549,11 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (drawer == null || drawer.onResult(requestCode, resultCode, data)) return;
+        if (requestCode == PICK_MOD && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            pages.importMod(data.getData(), displayName(data.getData()));
+            return;
+        }
         if (requestCode != PICK || resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         String name = displayName(uri);
@@ -337,7 +609,17 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
 
     // --- FMOD
 
+    private static final String FMOD_SITE = "https://www.fmod.com/download";
     private boolean importing;
+
+    /** FMOD's own download page: the user signs in there and accepts its license; the app never fetches FMOD. */
+    private void openFmodSite() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(FMOD_SITE)));
+        } catch (ActivityNotFoundException e) {
+            message(getString(R.string.sound_no_browser, FMOD_SITE), BAD);
+        }
+    }
 
     /** FmodImport, off the main thread; then the app restarts, so its class loader has FMOD's classes (AppFactory). */
     private void importFmod(Uri uri, String name) {
@@ -361,16 +643,10 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
                     message(getString(R.string.fmod_failed, failure), BAD);
                     show();
                 } else {
-                    restart();
+                    restart(false);
                 }
             });
         }, "fmod").start();
-    }
-
-    /** A new process (RestartActivity waits for this one to end, then opens this screen again). */
-    private void restart() {
-        startActivity(new Intent(this, RestartActivity.class));
-        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     // --- the installer, after it's unpacked
@@ -391,8 +667,12 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
     }
 
     private void message(String text, int color) {
+        progressText = text;
+        progressColor = color;
+        if (progress == null) return;
         progress.setTextColor(color);
         progress.setText(text);
+        progress.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private void openAccessSettings() {
@@ -407,60 +687,95 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
     // --- views
 
     private View layout() {
+        FrameLayout all = new FrameLayout(this);
+        all.setBackgroundColor(BG);
         LinearLayout root = new LinearLayout(this);
-        root.setBackgroundColor(BG);
-        root.setPadding(dp(32), dp(24), dp(32), dp(24));
-
-        LinearLayout left = new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
-        ImageView icon = new ImageView(this);
-        icon.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
-        LinearLayout top = new LinearLayout(this);  // the icon, and the language switch at the right
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(icon, new LinearLayout.LayoutParams(dp(64), dp(64)));
-        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        Button lang = Ui.button(this, getString(R.string.setup_language), v -> {
-            Lang.set(this, Lang.other(this));
-            recreate();
+        all.addView(root);
+        // Android 15 draws apps under the camera's cutout and the keyboard; the editor stays full-screen, as the game is.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets in = insets.getInsets(WindowInsets.Type.displayCutout() | WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+            v.setPadding(in.left, in.top, in.right, in.bottom);
+            return insets;
         });
-        lang.setSingleLine(true);
-        top.addView(lang);
-        left.addView(top, Ui.full(0, 0, 0, 0));
-        left.addView(Ui.text(this, "noitadroid", 28, ACCENT, true), Ui.wrap(0, dp(8), 0, 0));
-        left.addView(Ui.text(this, getString(R.string.setup_subtitle), 15, TEXT, false));
-        left.addView(Ui.text(this, getString(R.string.setup_intro, GameCheck.STEAM_BUILD), 13, DIM, false),
-                Ui.wrap(0, dp(12), 0, 0));
-        status = Ui.text(this, "", 14, TEXT, true);
-        left.addView(status, Ui.wrap(0, dp(12), 0, 0));
-        progress = Ui.text(this, "", 13, TEXT, false);
-        left.addView(progress, Ui.wrap(0, dp(4), 0, 0));
-        left.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
-        LinearLayout buttons = new LinearLayout(this);
-        start = Ui.button(this, getString(R.string.start), v -> {
-            GameCheck.setSilent(this, true);  // if it's still without sound: the user chose that, don't ask again
-            startGame();
-        });
-        recheck = Ui.button(this, getString(R.string.recheck), v -> show());
-        cancel = Ui.button(this, getString(R.string.build_cancel), v -> BuildService.cancel());
-        buttons.addView(start);
-        buttons.addView(recheck, Ui.wrap(dp(12), 0, 0, 0));
-        buttons.addView(cancel, Ui.wrap(dp(12), 0, 0, 0));
-        left.addView(buttons);
-        root.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 2));
 
-        ScrollView scroll = new ScrollView(this);
-        rows = new LinearLayout(this);
-        rows.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(rows);
-        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 3);
-        right.leftMargin = dp(28);
-        root.addView(scroll, right);
-        return root;
+        LinearLayout rail = new LinearLayout(this);
+        rail.setOrientation(LinearLayout.VERTICAL);
+        rail.setBackgroundColor(Ui.PANEL);
+        rail.setPadding(dp(14), dp(14), dp(10), dp(8));
+        TextView name = Ui.text(this, "noitadroid", 18, ACCENT, true);
+        rail.addView(name, Ui.full(dp(8), 0, 0, dp(10)));
+        for (int i = 0; i < tabs.length; i++) {
+            int t = i;
+            Button b = Ui.button(this, getString(TAB_NAMES[i]), v -> openTab(t));
+            b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            b.setPadding(dp(10), 0, dp(6), 0);
+            b.setCompoundDrawablePadding(dp(12));
+            b.setSingleLine(true);
+            tabs[i] = b;
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+            p.bottomMargin = dp(4);
+            rail.addView(b, p);
+        }
+        ScrollView railScroll = new ScrollView(this);  // a small screen
+        railScroll.setFillViewport(true);
+        railScroll.addView(rail);
+        root.addView(railScroll, new LinearLayout.LayoutParams(dp(150), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        page = new FrameLayout(this);
+        page.setPadding(dp(18), dp(12), dp(20), 0);
+        right.addView(page, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        View line = new View(this);
+        line.setBackgroundColor(0xff2f2939);
+        right.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        LinearLayout foot = new LinearLayout(this);
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        foot.setPadding(dp(18), dp(8), dp(20), dp(8));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        summary = Ui.text(this, "", 14, TEXT, true);
+        summaryMods = Ui.text(this, "", 12, DIM, false);
+        texts.addView(summary);
+        texts.addView(summaryMods);
+        foot.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        go = Ui.button(this, "", v -> go());
+        go.setTextColor(0xff2a1638);
+        go.setTextSize(17);
+        go.setTypeface(Typeface.DEFAULT_BOLD);
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[] {android.R.attr.state_pressed}, Ui.rounded(this, 0xfff2963a, 0, 0));
+        bg.addState(new int[] {android.R.attr.state_focused}, Ui.rounded(this, ACCENT, dp(3), TEXT));
+        bg.addState(new int[] {}, Ui.rounded(this, ACCENT, 0, 0));
+        go.setBackground(bg);
+        foot.addView(go, new LinearLayout.LayoutParams(dp(208), dp(48)));
+        right.addView(foot);
+        root.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+
+        editorBack = new FrameLayout(this);
+        editorBack.addView(Pages.gameBackdrop(this));
+        editorBack.setClickable(true);
+        editorBack.setVisibility(View.GONE);
+        TouchOverlay touch = new TouchOverlay(this, pages.controls(), false);
+        editorBack.addView(touch, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        editor = new TouchEditor(this, editorBack, pages.controls(), touch, this::endEdit);
+        all.addView(editorBack);
+
+        FrameLayout over = new FrameLayout(this);
+        all.addView(over);
+        drawer = new GameDrawer(this, over, this, new PadMap(this), null, null, null);
+        return all;
     }
 
     /** One checked item: its state, what it is, what to do; with an action button, which it returns. */
     private Button row(GameCheck.State state, int title, String detail, int action, View.OnClickListener onAction,
                        Button first) {
+        return row(state, title, detail, action, onAction, first, null);
+    }
+
+    /** other: a second button, before the action's (or null). */
+    private Button row(GameCheck.State state, int title, String detail, int action, View.OnClickListener onAction,
+                       Button first, Button other) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14), dp(12), dp(14), dp(12));
@@ -483,6 +798,7 @@ public class SetupActivity extends Activity implements NativeBuild.Listener {
         LinearLayout.LayoutParams grow = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         grow.leftMargin = dp(8);
         row.addView(texts, grow);
+        if (other != null) row.addView(other, Ui.wrap(dp(12), 0, 0, 0));
         Button b = null;
         if (action != 0) {
             b = Ui.button(this, getString(action), onAction);

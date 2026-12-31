@@ -1,5 +1,6 @@
 """Builds the game for Android: build/android/noitadroid.apk, with libmain.so (the recompiled game, the runtime,
-LuaJIT and gl4es), SDL2 and, when .local-deps/fmod has them, FMOD's libraries.
+LuaJIT and gl4es), SDL2 and, when .local-deps/fmod has them, FMOD's libraries; else D8, with which the app imports the
+user's own FMOD (FmodImport).
 
 The recompiled C of the last host build (tools/build_all.py: build/<module>/gen/chunk*.c, build/gen_all/table.c and
 decls.h) doesn't depend on the target, so it's reused. The SDL2 and GL bridges are generated again for Android in
@@ -122,7 +123,9 @@ def link(objs, luajit: Path, out: Path, lto: list[str], pgo: list[str] = [], lto
 def write_build_info(noita_dir: Path, fmod_staged: bool):
     """assets/noitadroid.properties: what the app's SetupActivity (GameCheck) compares the game files on the device
     with. The recompiled code is for the noita.exe and msvcp120.dll of this build's game, so their hashes; data.wak's
-    size tells a copy still going on, or broken off; FMOD's version, when its libraries are in."""
+    size tells a copy still going on, or broken off; FMOD's version, when its libraries are in. And the mods' DLLs that are
+    recompiled in it, which the launcher (ModStore) compares a mod's with, and the version of the online mod
+    they came with, the one the launcher installs."""
     import hashlib
     info = {f"{name}.sha256": hashlib.sha256((noita_dir / name).read_bytes()).hexdigest()
             for name in ("noita.exe", "msvcp120.dll")}
@@ -131,6 +134,15 @@ def write_build_info(noita_dir: Path, fmod_staged: bool):
     if fmod_staged and header.exists():
         v = int(re.search(r"#define FMOD_VERSION\s+0x([0-9a-fA-F]+)", header.read_text()).group(1), 16)
         info["fmod"] = f"{v >> 16:x}.{v >> 8 & 0xff:02x}.{v & 0xff:02x}"
+    elif not fmod_staged:
+        info["fmod"] = "import"  # with D8 (stage_d8)
+    table = re.search(r"MOD_DLLS\[\] = \{(.*?)\{0\}\}", (HOST_GEN / "table.c").read_text()).group(1)  # tools/build_all.py
+    dlls = re.findall(r'\{"([^"]+)", 0x(\w+)u, 0x(\w+)u, 0x(\w+)u, 0x(\w+)u\}', table)
+    info["mod.dlls"] = ",".join(f"{n}:{int(entry, 16) - int(base, 16):x}:{int(size, 16):x}:{int(stamp, 16):x}"
+                                for n, base, entry, size, stamp in dlls)
+    ew = noita_dir / "mods/quant.ew/files/version.lua"
+    if ew.exists():
+        info["ew.version"] = re.search(r'return\s*"([^"]+)"', ew.read_text()).group(1)
     (OUT / "assets").mkdir(exist_ok=True)
     (OUT / "assets/noitadroid.properties").write_text("".join(f"{k}={v}\n" for k, v in info.items()))
 
@@ -202,7 +214,7 @@ def needed(lib: Path) -> list[str]:
 def stage(libmain: Path):
     """jniLibs: libmain.so, libSDL2.so, FMOD's libraries when present, and libc++_shared.so if one needs it."""
     for f in JNI.glob("*.so"):
-        if f != libmain:
+        if f != libmain and f.name != "libewproxy.so":  # tools/android/build_proxy.py's
             f.unlink()
     libs = [libmain, target.DEPS / "build/SDL2/libSDL2.so"]
     fmod = [FMOD_LIB / "libfmod.so", FMOD_STUDIO_LIB / "libfmodstudio.so"]
@@ -216,6 +228,22 @@ def stage(libmain: Path):
     if any("libc++_shared.so" in needed(JNI / lib.name) for lib in libs):
         shutil.copy2(LIBCXX, JNI / "libc++_shared.so")
     return sorted(f.name for f in JNI.glob("*.so"))
+
+
+def stage_d8(fmod_staged: bool):
+    """assets/d8.jar, when FMOD isn't in the APK: the app's import (FmodImport) turns the user's fmod.jar into dex with it."""
+    out = OUT / "assets/d8.jar"
+    if fmod_staged:
+        out.unlink(missing_ok=True)
+        return
+    import build_toolchain  # the public APK's D8 is the same
+    jar = build_toolchain.ASSETS / "d8.jar"
+    if not jar.exists():
+        if os.environ.get("JAVA_HOME"):
+            os.environ["PATH"] = f"{os.environ['JAVA_HOME']}/bin:{os.environ['PATH']}"
+        build_toolchain.step_d8()
+    out.parent.mkdir(exist_ok=True)
+    shutil.copy2(jar, out)
 
 
 def main():
@@ -254,6 +282,7 @@ def main():
     staged = stage(libmain)
     print("jniLibs:", ", ".join(staged))
     write_build_info(Path(os.environ["NOITA_DIR"]), fmod_staged="libfmodstudio.so" in staged)
+    stage_d8(fmod_staged="libfmodstudio.so" in staged)
     if not make_icon(Path(os.environ["NOITA_DIR"])):
         print("no data/icon.bmp in NOITA_DIR: the app gets Android's default icon")
     if args.no_apk:

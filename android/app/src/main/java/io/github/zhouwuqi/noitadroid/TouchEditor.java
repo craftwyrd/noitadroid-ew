@@ -22,7 +22,7 @@ final class TouchEditor {
     private final TouchOverlay touch;
     private final LinearLayout bar;
     private final TextView name;
-    private final Button less, more, hide, done;
+    private final Button less, more, hide, reset, done;
     private Context t;
 
     TouchEditor(Activity a, FrameLayout parent, TouchControls controls, TouchOverlay touch, Runnable onDone) {
@@ -41,22 +41,29 @@ final class TouchEditor {
         less = Ui.button(a, "−", v -> resize(-1));
         more = Ui.button(a, "+", v -> resize(1));
         hide = Ui.button(a, "", v -> hideSelected());
+        reset = Ui.button(a, "", v -> {
+            controls.resetLayout();
+            show(t);
+        });
         done = Ui.button(a, "", v -> onDone.run());
+        done.setTextColor(Ui.ACCENT);
         bar.addView(name, Ui.wrap(0, 0, pad, 0));
-        for (Button b : new Button[] {less, more, hide, done}) bar.addView(b, Ui.wrap(pad / 2, 0, 0, 0));
+        for (Button b : new Button[] {less, more, hide, reset, done}) bar.addView(b, Ui.wrap(pad / 2, 0, 0, 0));
         parent.addView(bar, placed(Gravity.TOP));
     }
 
     private FrameLayout.LayoutParams placed(int vertical) {
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, vertical | Gravity.CENTER_HORIZONTAL);
-        p.topMargin = p.bottomMargin = Ui.dp(a, 6);
+        p.topMargin = Ui.dp(a, 72);  // below the top row of controls
+        p.bottomMargin = Ui.dp(a, 6);
         return p;
     }
 
     void show(Context language) {
         t = language;
         hide.setText(t.getString(R.string.touch_edit_hide));
+        reset.setText(t.getString(R.string.touch_edit_reset));
         done.setText(t.getString(R.string.touch_edit_done));
         touch.setEditing(true, this::selected);
         selected(null);

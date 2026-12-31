@@ -11,11 +11,11 @@ import java.util.List;
  * What the on-screen controls are and how the player laid them out (the in-game menu's Touch controls page): each
  * one's place as a fraction of the screen, so a layout survives a change of resolution; its size; whether it's shown.
  * Each acts as a part of a gamepad (TouchOverlay), so what it does in the game is that part's default binding, which
- * the game's own settings can change.
+ * the game's own settings can change; except the menu's, which opens the in-game menu (GameDrawer).
  */
 final class TouchControls {
     static final int AUTO = 0, ON = 1, OFF = 2;
-    enum Kind { MOVE, AIM, BUTTON, FLY }
+    enum Kind { MOVE, AIM, BUTTON, FLY, MENU }
 
     private static final float MIN_SCALE = 0.6f, MAX_SCALE = 2f, SCALE_STEP = 0.1f;
     private static final int MIN_OPACITY = 20, MAX_OPACITY = 100, OPACITY_STEP = 10;
@@ -49,27 +49,32 @@ final class TouchControls {
         }
     }
 
-    private static final int STICK = 124, BUTTON = 54, SMALL = 44;
+    // The action buttons ring the aiming stick, within the thumb's reach; the top row keeps off the game's own item slots
+    // (left) and bars (right).
+    private static final int STICK = 132, BUTTON = 58, SWITCH = 50, SMALL = 44;
     final List<Control> all = Arrays.asList(
-            new Control("move", Kind.MOVE, 0, R.string.touch_move, null, 0.125f, 0.70f, STICK, true),
-            new Control("aim", Kind.AIM, 0, R.string.touch_aim, TouchIcons.AIM, 0.875f, 0.70f, STICK, true),
-            new Control("kick", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_B, R.string.touch_kick, TouchIcons.KICK, 0.715f, 0.86f, BUTTON, true),
-            new Control("throw", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_Y, R.string.touch_throw, TouchIcons.THROW, 0.695f, 0.62f, BUTTON, true),
-            new Control("interact", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_A, R.string.touch_interact, TouchIcons.INTERACT, 0.755f, 0.40f, BUTTON, true),
-            new Control("inventory", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_SELECT, R.string.touch_inventory, TouchIcons.BAG, 0.845f, 0.31f, BUTTON, true),
-            new Control("prev", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_L1, R.string.touch_prev, TouchIcons.PREV, 0.06f, 0.33f, SMALL, true),
-            new Control("next", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_R1, R.string.touch_next, TouchIcons.NEXT, 0.135f, 0.33f, SMALL, true),
-            new Control("pause", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_START, R.string.touch_pause, TouchIcons.PAUSE, 0.74f, 0.09f, SMALL, true),
-            new Control("fly", Kind.FLY, 0, R.string.touch_fly, TouchIcons.FLY, 0.625f, 0.40f, BUTTON, false));
+            new Control("move", Kind.MOVE, 0, R.string.touch_move, null, 0.129f, 0.704f, STICK, true),
+            new Control("aim", Kind.AIM, 0, R.string.touch_aim, TouchIcons.AIM, 0.871f, 0.704f, STICK, true),
+            new Control("kick", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_B, R.string.touch_kick, TouchIcons.KICK, 0.746f, 0.805f, BUTTON, true),
+            new Control("throw", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_Y, R.string.touch_throw, TouchIcons.THROW, 0.746f, 0.602f, BUTTON, true),
+            new Control("interact", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_A, R.string.touch_interact, TouchIcons.INTERACT, 0.804f, 0.447f, BUTTON, true),
+            new Control("prev", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_L1, R.string.touch_prev, TouchIcons.PREV, 0.085f, 0.42f, SWITCH, true),
+            new Control("next", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_R1, R.string.touch_next, TouchIcons.NEXT, 0.173f, 0.42f, SWITCH, true),
+            new Control("menu", Kind.MENU, 0, R.string.touch_menu, TouchIcons.MENU, 0.652f, 0.095f, SMALL, true),
+            new Control("inventory", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_SELECT, R.string.touch_inventory, TouchIcons.BAG, 0.709f, 0.095f, SMALL, true),
+            new Control("pause", Kind.BUTTON, KeyEvent.KEYCODE_BUTTON_START, R.string.touch_pause, TouchIcons.PAUSE, 0.766f, 0.095f, SMALL, true),
+            new Control("fly", Kind.FLY, 0, R.string.touch_fly, TouchIcons.FLY, 0.655f, 0.7f, BUTTON, false));
 
     private final SharedPreferences prefs;
     private int mode, opacity;
+    private boolean slots;
     private float size;
 
     TouchControls(Context c) {
         prefs = c.getSharedPreferences("touch", Context.MODE_PRIVATE);
-        mode = prefs.getInt("mode", AUTO);
-        opacity = prefs.getInt("opacity", 60);
+        mode = prefs.getInt("mode", ON);
+        slots = prefs.getBoolean("slots", true);
+        opacity = prefs.getInt("opacity", 70);
         size = prefs.getFloat("size", 1);
         for (Control k : all) {
             k.x = prefs.getFloat(k.id + ".x", k.defaultX);
@@ -91,6 +96,16 @@ final class TouchControls {
     void setMode(int m) {
         mode = m;
         prefs.edit().putInt("mode", m).apply();
+    }
+
+    /** Whether touching one of the game's item slots takes that item. */
+    boolean slots() {
+        return slots;
+    }
+
+    void setSlots(boolean on) {
+        slots = on;
+        prefs.edit().putBoolean("slots", on).apply();
     }
 
     /** How opaque the controls are, in percent. */

@@ -2,6 +2,7 @@ package io.github.zhouwuqi.noitadroid;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.media.MediaScannerConnection;
 import android.os.Environment;
 
 import java.io.File;
@@ -37,6 +38,8 @@ final class GameCheck {
     long wakSize = -1, wakExpected = -1;
     String wrongFile, wrongHash;
     final String fmodVersion;
+    /** FMOD's libraries are in the APK; else, whether the app can import the user's own. */
+    final boolean fmodBundled, fmodImports;
     /** FMOD's Android download, when there's no FMOD yet and there is one. */
     File fmodArchive;
     /** When the app builds the game's code on the device: why it has to, or NONE. */
@@ -59,14 +62,41 @@ final class GameCheck {
         (dir == null ? e.remove("dir") : e.putString("dir", dir.getPath())).apply();
     }
 
+    /**
+     * .nomedia in <home>, and in the game folder the user chose, so the phone's gallery leaves the game's and the
+     * mods' pictures out. Not in Download or a storage's top folder: that would hide the user's own.
+     */
+    void hideFromGallery(Context c) {
+        if (access != State.OK) return;
+        home.mkdirs();
+        noMedia(c, home);
+        File top = Environment.getExternalStorageDirectory();
+        if (files == State.OK && !gameDir.toPath().startsWith(home.toPath()) && !gameDir.equals(top)
+                && !gameDir.equals(new File(top, Environment.DIRECTORY_DOWNLOADS))
+                && !new File("/storage").equals(gameDir.getParentFile())) {
+            noMedia(c, gameDir);
+        }
+    }
+
+    private static void noMedia(Context c, File dir) {
+        try {
+            if (new File(dir, ".nomedia").createNewFile()) {  // new: a scan drops the pictures already listed
+                MediaScannerConnection.scanFile(c.getApplicationContext(), new String[] {dir.getPath()}, null, null);
+            }
+        } catch (IOException e) {
+            android.util.Log.w("noitadroid", dir + "/.nomedia", e);
+        }
+    }
+
     GameCheck(Context context) {
         Properties build = NativeBuild.properties(context);
         buildsOnDevice = NativeBuild.onDevice(build);
         gameDir = gameDir(context);
-        boolean fmodLibs = new File(context.getApplicationInfo().nativeLibraryDir, "libfmodstudio.so").exists();
+        fmodBundled = new File(context.getApplicationInfo().nativeLibraryDir, "libfmodstudio.so").exists();
+        fmodImports = FmodImport.supported(build);
         String imported = FmodImport.version(context);  // the user's own FMOD, imported into the app
-        fmodVersion = fmodLibs ? build.getProperty("fmod", "") : imported != null ? imported : "";
-        sound = fmodLibs || imported != null ? State.OK : State.INFO;
+        fmodVersion = fmodBundled ? build.getProperty("fmod", "") : imported != null ? imported : "";
+        sound = fmodBundled || imported != null ? State.OK : State.INFO;
 
         access = Environment.isExternalStorageManager() ? State.OK : State.MISSING;
         if (access != State.OK) {
@@ -113,22 +143,11 @@ final class GameCheck {
     }
 
     /**
-     * This app can import FMOD but hasn't yet, so the game would be silent. The setup screen stays up for it, once:
-     * until the user starts the game anyway (setSilent).
+     * This app can import FMOD but hasn't yet, so the game would be silent.
      */
     static boolean canAddSound(Context c) {
-        return NativeBuild.onDevice(NativeBuild.properties(c)) && FmodImport.version(c) == null
+        return FmodImport.supported(NativeBuild.properties(c)) && FmodImport.version(c) == null
                 && !new File(c.getApplicationInfo().nativeLibraryDir, "libfmodstudio.so").exists();
-    }
-
-    /** Whether the user has chosen to play without sound. Written at once: the caller may be about to end the process. */
-    static void setSilent(Context c, boolean silent) {
-        c.getSharedPreferences("game", Context.MODE_PRIVATE).edit().putBoolean("silent", silent).commit();
-    }
-
-    /** The launcher can go straight into the game: it can start, and there's nothing to ask about sound. */
-    boolean startsAtOnce(Context c) {
-        return ready() && (!canAddSound(c) || c.getSharedPreferences("game", Context.MODE_PRIVATE).getBoolean("silent", false));
     }
 
     /** Everything the game needs; sound is optional. */

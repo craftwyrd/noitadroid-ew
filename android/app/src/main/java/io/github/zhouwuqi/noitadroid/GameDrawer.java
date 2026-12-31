@@ -28,20 +28,22 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The in-game menu: a swipe from the screen's left edge pulls it out over the game, which stands still meanwhile
- * (Host.hold). It has the saves (export, import), swapped gamepad buttons (PadMap), the on-screen controls and their
+ * The in-game menu: a swipe from the screen's left edge pulls it out over the game, which goes on behind it, dimmed
+ * and out of reach: held still, it would fall behind the other players of an online game. It has the saves (export, import), swapped gamepad buttons (PadMap), the on-screen controls and their
  * layout (TouchControls), the performance settings (Perf) and the FPS and temperature display (StatsOverlay). Touch
  * and gamepad: the D-pad or left stick moves between buttons, A presses, B goes back.
+ *
+ * The launcher (SetupActivity) has it too, without a game, for the pages its settings share with this menu: openAt.
  */
 final class GameDrawer {
     interface Host {
-        /** Holds the game at a frame's end, sound off (or lets it go). */
+        /** Holds the game at a frame's end, sound off (or lets it go): for moments only, while its files are read. */
         void hold(boolean on);
 
         void pick(Intent intent, int requestCode);
 
-        /** Ends the game's process and starts it again (an import goes in before it starts). */
-        void restart();
+        /** Ends the game's process, then starts the game again (an import goes in before that), or shows the launcher. */
+        void restart(boolean intoGame);
 
         /** Gives the keys back to the game. */
         void gameFocus();
@@ -51,7 +53,7 @@ final class GameDrawer {
     }
 
     static final int REQ_EXPORT = 7101, REQ_IMPORT = 7102;
-    private static final int MAIN = 0, PAD = 1, PAD_TARGET = 2, IMPORT = 3, PERF = 4, TOUCH = 5;
+    static final int MAIN = 0, PAD = 1, PAD_TARGET = 2, IMPORT = 3, PERF = 4, TOUCH = 5, SAVES = 6, LEAVE = 7;
 
     private final Activity a;
     private Context t;  // for strings: the app's language (Lang), which the menu itself switches
@@ -67,6 +69,7 @@ final class GameDrawer {
     private final LinearLayout content;
     private final int panelWidth, edge, slop;
 
+    private final boolean launcher;
     private boolean shown, tracking, dragging, busy, editing;
     private float downX;
     private int page = MAIN, padSource;
@@ -83,6 +86,7 @@ final class GameDrawer {
         this.stats = stats;
         this.controls = controls;
         this.touch = touch;
+        launcher = touch == null;
         int screen = a.getResources().getDisplayMetrics().widthPixels;
         panelWidth = Math.min(dp(380), screen * 9 / 20);
         edge = dp(28);
@@ -156,11 +160,13 @@ final class GameDrawer {
     private void reveal() {
         if (shown) return;
         shown = true;
-        page = MAIN;
-        render();
+        if (!launcher) {  // which opens at a page of its own (openAt)
+            page = MAIN;
+            render();
+        }
         root.setVisibility(View.VISIBLE);
         offset(0);
-        host.hold(true);
+        if (touch != null) touch.releaseAll();  // the game goes on, and won't hear of these fingers again
     }
 
     private void offset(float dx) {
@@ -185,7 +191,6 @@ final class GameDrawer {
         panel.animate().translationX(-panelWidth).setDuration(140).withEndAction(() -> {
             root.setVisibility(View.GONE);
             shown = false;
-            host.hold(false);
             host.gameFocus();
         }).start();
         scrim.animate().alpha(0).setDuration(140).start();
@@ -206,13 +211,53 @@ final class GameDrawer {
         }
         switch (page) {
             case PAD_TARGET: showPad(padSource); break;
-            case PAD: case PERF: case TOUCH: show(MAIN); break;
+            case PAD: case PERF: case TOUCH: case LEAVE: home(); break;
             case IMPORT: cancelImport(); break;
             default: close();
         }
     }
 
     // --- pages
+
+    /** The launcher's: the menu at one of its pages, which Back closes. */
+    void openAt(int p) {
+        saveMessage = null;
+        open();
+        show(p);
+    }
+
+    void openExport() {
+        openAt(SAVES);
+        pickExport();
+    }
+
+    void openImport() {
+        openAt(SAVES);
+        pickImport();
+    }
+
+    /** Back from a page: to the menu's first, or, in the launcher, out. */
+    private void home() {
+        if (launcher) close();
+        else show(MAIN);
+    }
+
+    private void renderSaves() {
+        content.addView(Ui.text(a, t.getString(R.string.menu_saves), 20, ACCENT, true));
+        hint(t.getString(R.string.menu_saves_hint));
+        buttons(button(R.string.menu_export, v -> pickExport()), button(R.string.menu_import, v -> pickImport()));
+        if (saveMessage != null) content.addView(Ui.text(a, saveMessage, 13, saveColor, false), Ui.full(0, dp(8), 0, 0));
+        buttons(button(R.string.menu_back, v -> close()));
+    }
+
+    private void renderLeave() {
+        content.addView(Ui.text(a, t.getString(R.string.leave_title), 20, ACCENT, true));
+        hint(t.getString(R.string.leave_warning));
+        buttons(button(R.string.leave_go, v -> {
+            busy = true;
+            host.restart(false);
+        }), button(R.string.cancel, v -> show(MAIN)));
+    }
 
     private void show(int p) {
         page = p;
@@ -229,13 +274,15 @@ final class GameDrawer {
             case IMPORT: renderImport(); break;
             case PERF: renderPerf(); break;
             case TOUCH: renderTouch(); break;
+            case SAVES: renderSaves(); break;
+            case LEAVE: renderLeave(); break;
             default: renderMain();
         }
     }
 
     private void renderMain() {
         content.addView(Ui.text(a, "noitadroid", 22, ACCENT, true));
-        content.addView(Ui.text(a, t.getString(R.string.menu_paused), 13, DIM, false));
+        content.addView(Ui.text(a, t.getString(R.string.menu_running), 13, DIM, false));
 
         section(R.string.menu_saves);
         hint(t.getString(R.string.menu_saves_hint));
@@ -259,9 +306,8 @@ final class GameDrawer {
             section(R.string.menu_sound);
             hint(t.getString(R.string.menu_sound_hint));
             buttons(button(R.string.menu_sound_setup, v -> {
-                GameCheck.setSilent(a, false);
                 busy = true;
-                host.restart();
+                host.restart(false);
             }));
         }
 
@@ -282,6 +328,7 @@ final class GameDrawer {
         lang.setTag("lang");
         buttons(lang);
 
+        buttons(button(R.string.menu_leave, v -> show(LEAVE)));
         Button resume = button(R.string.menu_resume, v -> close());
         content.addView(resume, Ui.full(0, dp(22), 0, 0));
     }
@@ -299,7 +346,7 @@ final class GameDrawer {
         buttons(button(R.string.pad_reset, v -> {
             pad.reset();
             showPad(0);
-        }), button(R.string.menu_back, v -> show(MAIN)));
+        }), button(R.string.menu_back, v -> home()));
     }
 
     private void renderPerf() {
@@ -330,7 +377,22 @@ final class GameDrawer {
         if (Perf.modes().size() > 1) {
             content.addView(Ui.text(a, t.getString(R.string.perf_applies), 13, TEXT, false), Ui.full(0, dp(14), 0, 0));
         }
-        buttons(button(R.string.menu_back, v -> show(MAIN)));
+        section(R.string.perf_resolution);
+        for (int height : Perf.HEIGHTS) {
+            boolean on = height == Perf.height(a);
+            String label = height == Perf.NATIVE ? t.getString(R.string.perf_native) : height + "p";
+            Button b = button(label + (on ? "   ✓" : ""), v -> {
+                Perf.setHeight(a, height);
+                render();
+                View again = content.findViewWithTag(height);
+                if (again != null) again.requestFocus();
+            });
+            if (on) b.setTextColor(ACCENT);
+            b.setTag(height);
+            content.addView(b, Ui.full(0, dp(10), 0, 0));
+        }
+        hint(t.getString(R.string.perf_resolution_hint));
+        buttons(button(R.string.menu_back, v -> home()));
     }
 
     private int touchState() {
@@ -362,6 +424,14 @@ final class GameDrawer {
         });
 
         section(R.string.touch_which);
+        Button slots = button(t.getString(R.string.touch_slots) + (controls.slots() ? "   ✓" : ""), v -> {
+            controls.setSlots(!controls.slots());
+            render();
+            refocus("slots");
+        });
+        if (controls.slots()) slots.setTextColor(ACCENT);
+        slots.setTag("slots");
+        buttons(slots);
         LinearLayout row = null;
         int col = 0;
         for (TouchControls.Control k : controls.all) {
@@ -433,7 +503,7 @@ final class GameDrawer {
         if (again != null) again.requestFocus();
     }
 
-    /** The menu slides away, the game still held, and the controls can be dragged about (TouchEditor). */
+    /** The menu slides away, the game still out of reach, and the controls can be dragged about (TouchEditor). */
     private void startEdit() {
         editing = true;
         panel.animate().translationX(-panelWidth).setDuration(140).withEndAction(() -> {
@@ -502,12 +572,19 @@ final class GameDrawer {
         if (staged.stats) what.add(t.getString(R.string.import_has_stats));
         hint(t.getString(R.string.import_what, String.join(t.getString(R.string.list_sep), what), staged.files,
                 Formatter.formatFileSize(a, staged.bytes)));
-        content.addView(Ui.text(a, t.getString(R.string.import_warning), 13, TEXT, false), Ui.full(0, dp(10), 0, 0));
-        buttons(button(R.string.import_go, v -> {
+        content.addView(Ui.text(a, t.getString(launcher ? R.string.import_warning_launcher : R.string.import_warning), 13, TEXT, false), Ui.full(0, dp(10), 0, 0));
+        buttons(button(launcher ? R.string.menu_import : R.string.import_go, v -> {
             try {
                 SaveTransfer.requestApply();
+                if (launcher) {  // the game isn't running: now
+                    if (!SaveTransfer.applyPending()) throw new java.io.IOException("save00");
+                    staged = null;
+                    show(SAVES);
+                    message(t.getString(R.string.import_done), GOOD);
+                    return;
+                }
                 busy = true;
-                host.restart();
+                host.restart(true);
             } catch (java.io.IOException e) {
                 cancelImport();
                 message(t.getString(R.string.import_failed, e.getMessage()), BAD);
@@ -518,7 +595,7 @@ final class GameDrawer {
     private void cancelImport() {
         SaveTransfer.discardStaged();
         staged = null;
-        show(MAIN);
+        show(launcher ? SAVES : MAIN);
     }
 
     // --- saves
@@ -543,8 +620,9 @@ final class GameDrawer {
         if (uri == null) return true;
         busy = true;
         message(t.getString(requestCode == REQ_EXPORT ? R.string.export_running : R.string.import_reading), DIM);
+        if (requestCode == REQ_EXPORT && !launcher) host.hold(true);
         new Thread(() -> {
-            if (requestCode == REQ_EXPORT) {
+            if (requestCode == REQ_EXPORT) {  // the game held (above): it writes these files as it runs
                 try (OutputStream out = a.getContentResolver().openOutputStream(uri, "w")) {
                     long n = SaveTransfer.export(out);
                     done(() -> message(t.getString(R.string.export_done, Formatter.formatFileSize(a, n)), GOOD));
@@ -570,6 +648,7 @@ final class GameDrawer {
     private void done(Runnable r) {
         a.runOnUiThread(() -> {
             busy = false;
+            if (!launcher) host.hold(false);
             r.run();
         });
     }
@@ -577,7 +656,7 @@ final class GameDrawer {
     private void message(CharSequence text, int color) {
         saveMessage = text;
         saveColor = color;
-        if (shown && page == MAIN) {
+        if (shown && (page == MAIN || page == SAVES)) {
             render();
             focusFirst();
         }

@@ -51,6 +51,15 @@ final class Ui {
         return b;
     }
 
+    /** A background for something that can be chosen: outlined while it is, and while it has a gamepad's focus. */
+    static StateListDrawable selectable(Context c, int color, boolean chosen) {
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[] {android.R.attr.state_pressed}, rounded(c, 0xff3a3346, dp(c, 2), ACCENT));
+        bg.addState(new int[] {android.R.attr.state_focused}, rounded(c, 0xff2a2533, dp(c, 2), ACCENT));
+        bg.addState(new int[] {}, rounded(c, color, chosen ? dp(c, 1.5f) : 0, 0xff6a5f7b));
+        return bg;
+    }
+
     static GradientDrawable rounded(Context c, int color, int stroke, int strokeColor) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);

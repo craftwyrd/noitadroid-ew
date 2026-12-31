@@ -2,12 +2,8 @@
 <resources>
     <string name="app_name">Noita (noitadroid)</string>
 
-    <!-- SetupActivity: shown only when the game can't start yet -->
-    <string name="setup_subtitle">Noita on Android: first start</string>
-    <string name="setup_intro">This app doesn\'t contain Noita: it runs your own copy of the game, the Windows version from Steam (build %1$s), recompiled for Android. On the right is what it still needs. Once everything is there, the app goes straight into the game.</string>
-    <string name="setup_ready">Everything\'s ready.</string>
-    <string name="setup_not_ready">Not ready yet: see the items marked ✕.</string>
-    <string name="start">Start Noita</string>
+    <!-- The launcher's checks (SetupActivity) -->
+    <string name="start">Start game</string>
     <string name="setup_language">中文</string>
     <string name="recheck">Check again</string>
 
@@ -33,7 +29,7 @@
     <string name="sound_missing">This app was built without FMOD, so the game is silent. FMOD\'s license doesn\'t allow sharing it: whoever builds the app adds it (tools/android/setup_fmod.sh). Not needed to play.</string>
 
     <!-- The in-game menu (GameDrawer): a swipe from the left edge -->
-    <string name="menu_paused">The game is paused.</string>
+    <string name="menu_running">The game goes on while this menu is open.</string>
     <string name="menu_saves">Saves</string>
     <string name="menu_saves_hint">To a zip, or from one (Windows saves too).</string>
     <string name="menu_export">Export</string>
@@ -60,15 +56,15 @@
     <string name="menu_touch">Touch controls</string>
     <string name="menu_touch_edit">Touch controls…</string>
     <string name="touch_title">Touch controls</string>
-    <string name="touch_state_on">On.</string>
+    <string name="touch_state_on">Always shown while you play, with a gamepad too.</string>
     <string name="touch_state_off">Off: touching the screen acts as a mouse.</string>
     <string name="touch_state_auto_shown">Auto: shown, as no gamepad is connected.</string>
     <string name="touch_state_auto_hidden">Auto: hidden, as a gamepad is connected.</string>
     <string name="touch_mode_auto">Auto</string>
-    <string name="touch_mode_on">On</string>
+    <string name="touch_mode_on">Always</string>
     <string name="touch_mode_off">Off</string>
     <string name="touch_layout">Layout</string>
-    <string name="touch_layout_hint">Drag the controls about over the paused game. They show while you play; the menus have none in their way, and the inventory only the button that closes it. Touching anywhere else stays a mouse: for menus, the inventory and pointing at things.</string>
+    <string name="touch_layout_hint">Drag the controls about over the game. They show while you play; the menus have none in their way, and the inventory only the button that closes it. Touching anywhere else stays a mouse: for menus, the inventory and pointing at things.</string>
     <string name="touch_edit">Edit layout…</string>
     <string name="touch_size">Size %1$d%%</string>
     <string name="touch_opacity">Opacity %1$d%%</string>
@@ -98,15 +94,18 @@
     <string name="perf_title">Performance</string>
     <string name="perf_cores">CPU cores</string>
     <string name="perf_device_3">This device has %1$d prime, %2$d big and %3$d small cores.</string>
-    <string name="perf_device_2">This device has %1$d big and %2$d small cores, and no single fastest one: there\'s nothing to choose.</string>
+    <string name="perf_device_2">This device has %1$d prime and %2$d other cores.</string>
     <string name="perf_device_1">This device\'s %1$d cores are all alike: there\'s nothing to choose.</string>
     <string name="perf_system">Android decides</string>
     <string name="perf_system_hint">Android puts the game\'s threads on any core.</string>
     <string name="perf_split">Prime core for the main thread</string>
-    <string name="perf_split_hint" formatted="false">The game\'s main thread has the fastest core to itself, its simulation threads the others. 8–16% faster in our tests.</string>
+    <string name="perf_split_hint" formatted="false">The game\'s main thread has the fastest core to itself, its simulation threads the others. 8–16% faster on a Pocket S.</string>
     <string name="perf_boost">Prime core does both (recommended)</string>
-    <string name="perf_boost_hint" formatted="false">As above, and one more simulation thread uses the fastest core while the main thread waits. Another 8–13% faster in our tests, and a little hotter.</string>
+    <string name="perf_boost_hint" formatted="false">As above, and one more simulation thread uses the fastest core while the main thread waits. Another 8–13% faster on a Pocket S, and a little hotter.</string>
     <string name="perf_applies">Applies at once. The number of simulation threads follows the next time the game starts.</string>
+    <string name="perf_resolution">Resolution</string>
+    <string name="perf_native">The display\'s own</string>
+    <string name="perf_resolution_hint">Applies the next time the game starts. A smaller picture, which Android scales up: less work for the GPU and less heat, but no faster where the CPU is the limit.</string>
 
     <string name="export_running">Exporting…</string>
     <string name="export_done">Exported (%1$s), as the game last saved: it saves the run when you save and quit.</string>
@@ -171,10 +170,107 @@
     <string name="installer_delete_failed">The installer couldn\'t be deleted.</string>
     <string name="sound_imported">FMOD %1$s, imported from your own download.</string>
     <string name="sound_archive">Without FMOD the game is silent. Its license doesn\'t allow the app to include it, but you can import your own download: %1$s, in %2$s.</string>
-    <string name="sound_missing_device">Without FMOD the game is silent; it\'s optional. Its license doesn\'t allow the app to include it: download \"FMOD Engine\" 2.01.x for Android from fmod.com (a free account; 2.01.23 is among the older versions), put fmodstudioapi20123android.tar.gz in Download, and import it here.</string>
+    <string name="sound_missing_device">Without FMOD the game is silent; it\'s optional. Its license doesn\'t allow the app to include it: download \"FMOD Engine\" 2.01.x for Android from fmod.com (the button opens it; a free account; 2.01.23 is among the older versions), put fmodstudioapi20123android.tar.gz in Download, and import it here.</string>
+    <string name="sound_site">Open fmod.com</string>
+    <string name="sound_no_browser">No app here opens web pages. FMOD\'s download page is %1$s</string>
     <string name="sound_import">Import</string>
     <string name="fmod_importing">Importing FMOD from %1$s… the app then restarts.</string>
     <string name="fmod_failed">FMOD\'s import failed: %1$s</string>
     <string name="fmod_not_archive">this isn\'t FMOD\'s Android download (fmodstudioapi…android.tar.gz)</string>
     <string name="fmod_wrong_version">this is FMOD %1$s; the game needs 2.01.x</string>
+
+    <!-- The launcher (SetupActivity, Pages) -->
+    <string name="tab_mods">Mods</string>
+    <string name="tab_net">Multiplayer</string>
+    <string name="tab_touch">Touch</string>
+    <string name="tab_settings">Settings</string>
+    <string name="sum_not_ready">Can\'t start yet</string>
+    <string name="sum_see_settings">Something is missing: see Settings</string>
+    <string name="sum_single">Single player</string>
+    <string name="sum_online">Multiplayer, in the room at %1$s</string>
+    <string name="sum_online_unset">Multiplayer, not in a room yet</string>
+    <string name="sum_mods">Other mods on: %1$d</string>
+    <string name="sum_no_mods">No other mods on</string>
+    <string name="sum_fix">Fix this</string>
+    <string name="set_change">Change</string>
+    <string name="set_show">Turn on</string>
+    <string name="set_hide">Turn off</string>
+    <string name="mods_import">Import from zip</string>
+    <string name="mods_importing">Importing…</string>
+    <string name="mods_none">No mods yet. Import one from a zip, or copy its folder into %1$s.</string>
+    <string name="mods_failed">That didn\'t work: %1$s</string>
+    <string name="mods_not_mod">there is no mod in it (no mod.xml)</string>
+    <string name="mods_replace_title">Replace %1$s?</string>
+    <string name="mods_replace_text">A mod with this folder name is already there. Its files are deleted first.</string>
+    <string name="mods_replace_go">Replace</string>
+    <string name="mod_note_dll">DLL not supported</string>
+    <string name="mod_note_online">Follows the Multiplayer switch</string>
+    <string name="mod_note_full">Needs full access</string>
+    <string name="mod_dll_missing">This app doesn\'t have these DLLs, or not this version of them, so the mod can\'t run: %1$s</string>
+    <string name="mod_dll_ok">Its DLLs (%1$d) are built into this app.</string>
+    <string name="mod_full_hint">Needs full access: it can read and change files on this device.</string>
+    <string name="mod_full_title">Turn on %1$s?</string>
+    <string name="mod_full_text">This mod asks for full access: it can read and change files on this device. Only turn it on if you trust it. It also turns off the mod sandbox in the game\'s settings.</string>
+    <string name="mod_full_go">Turn on</string>
+    <string name="mod_up">Up</string>
+    <string name="mod_down">Down</string>
+    <string name="mod_delete">Delete</string>
+    <string name="mod_delete_title">Delete %1$s?</string>
+    <string name="mod_delete_text">This deletes the folder mods/%1$s and everything in it.</string>
+    <string name="net_single">Single player</string>
+    <string name="net_multi">Multiplayer</string>
+    <string name="net_single_title">Playing alone</string>
+    <string name="net_single_text">Switch to Multiplayer to join a room. The Entangled Worlds mod (quant.ew) then turns on by itself.</string>
+    <string name="net_host">Room address (IP or domain)</string>
+    <string name="net_port">Port</string>
+    <string name="net_failed">Couldn\'t stay in the room: %1$s</string>
+    <string name="net_no_mod">quant.ew isn\'t in %1$s: install it, or import it on the Mods page.</string>
+    <string name="net_wrong_mod">This version of quant.ew doesn\'t match the app (it needs %1$s).</string>
+    <string name="net_bad_address">Enter the room\'s address, such as 192.168.1.20.</string>
+    <string name="net_join_title">Join a room</string>
+    <string name="net_name">Your name in the game</string>
+    <string name="net_name_hint">What the others see</string>
+    <string name="net_join">Join room</string>
+    <string name="net_connecting">Connecting to %1$s…</string>
+    <string name="net_room_title">In the room at %1$s</string>
+    <string name="net_waiting">Waiting for the host…</string>
+    <string name="net_ready">Ready: tap Start game.</string>
+    <string name="net_playing">The game is connected.</string>
+    <string name="net_role_host">Host</string>
+    <string name="net_role_me">You</string>
+    <string name="net_leave">Leave room</string>
+    <string name="net_ended">The room has ended: the host left, or removed you.</string>
+    <string name="net_join_first">Join a room first.</string>
+    <string name="net_no_proxy">This build of the app has no multiplayer.</string>
+    <string name="net_bad_name">Enter your name.</string>
+    <string name="net_bad_port">The port is a number up to 65535.</string>
+    <string name="net_preparing">Preparing…</string>
+    <string name="net_save_failed">The save couldn\'t be prepared: %1$s</string>
+    <string name="net_channel">Multiplayer room</string>
+    <string name="net_in_room">In the room at %1$s, players: %2$d</string>
+    <string name="upd_title">Multiplayer mod</string>
+    <string name="upd_none">none</string>
+    <string name="upd_versions">Installed: %1$s. This app plays: %2$s</string>
+    <string name="upd_checking">Checking for updates…</string>
+    <string name="upd_newest">This is the newest version.</string>
+    <string name="upd_install_hint">Multiplayer needs %1$s. Installing it replaces the quant.ew that\'s there.</string>
+    <string name="upd_new_app">The newest version is %1$s, but this app only plays %2$s: it needs an update of the app. Until then everyone in the room needs %2$s.</string>
+    <string name="upd_check">Check for updates</string>
+    <string name="upd_check_failed">Couldn\'t check for updates: %1$s</string>
+    <string name="upd_install">Install %1$s</string>
+    <string name="upd_installing">Downloading and installing %1$s…</string>
+    <string name="upd_install_failed">Couldn\'t install it: %1$s</string>
+    <string name="net_steps_title">How to play together</string>
+    <string name="net_steps">1. The host opens a room in Noita Entangled Worlds on the computer: Create a server. Steam rooms don\'t work here.\n2. Everyone needs version %1$s.\n3. The host\'s firewall must let the port through (UDP).\n4. Enter the host\'s address here and join the room.\n5. Start the game, then start a new game in its menu.</string>
+    <string name="touch_menu">Menu</string>
+    <string name="touch_slots">Tap item slots to switch</string>
+    <string name="touch_auto_none">Auto: no gamepad found, so they show.</string>
+    <string name="touch_auto_pad">Auto: hidden, because of the gamepad \"%1$s\".</string>
+    <string name="touch_edit_reset">Reset</string>
+    <string name="menu_leave">Quit to the launcher…</string>
+    <string name="leave_title">Quit to the launcher?</string>
+    <string name="leave_warning">The game ends at once, without saving your run; its options are kept. To keep the run, use Save &amp; Quit in the game\'s own pause menu instead.</string>
+    <string name="leave_go">Quit</string>
+    <string name="import_warning_launcher">It replaces the current save, which is kept as save00.backup-(date) in the saves folder.</string>
+    <string name="import_done">Imported.</string>
 </resources>

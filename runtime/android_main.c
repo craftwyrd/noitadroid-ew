@@ -22,6 +22,7 @@
 
 int noitadroid_main(int argc, char **argv);
 void noitadroid_hold(int on, int after);  // runtime/gles.c
+int noitadroid_save_config(int timeout_ms);
 extern uint64_t noitadroid_frames;
 
 // NoitaActivity's natives (its in-game menu): the frames shown so far, and holding the game while the menu is open.
@@ -31,6 +32,10 @@ JNIEXPORT jlong JNICALL Java_io_github_zhouwuqi_noitadroid_NoitaActivity_nativeF
 JNIEXPORT void JNICALL Java_io_github_zhouwuqi_noitadroid_NoitaActivity_nativeHold(JNIEnv *env, jclass cls,
                                                                                      jboolean on, jint after) {
     noitadroid_hold(on, after);
+}
+JNIEXPORT jboolean JNICALL Java_io_github_zhouwuqi_noitadroid_NoitaActivity_nativeSaveConfig(JNIEnv *env, jclass cls,
+                                                                                               jint timeout_ms) {
+    return noitadroid_save_config(timeout_ms) != 0;
 }
 // Its performance settings: which cores the game's threads run on (runtime/sched.c), from now on.
 JNIEXPORT void JNICALL Java_io_github_zhouwuqi_noitadroid_NoitaActivity_nativeSetCores(JNIEnv *env, jclass cls,
